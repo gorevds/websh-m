@@ -102,6 +102,12 @@ ok(swSrc3.includes('openWindow') || swSrc3.includes('focus'),
 ok(swSrc3.includes("'acknowledge'") || swSrc3.includes('"acknowledge"'),
    'notificationclick handles the acknowledge action explicitly');
 
+// ── Task 26: mobile.css linked with media query ────────────────────
+ok(html.includes('href="/assets/mobile.css"'),
+   'mobile.css linked');
+ok(html.match(/href="\/assets\/mobile\.css"[\s\S]*?media=/),
+   'mobile.css has media query');
+
 console.log(`pwa-auth: ${passed} passed, ${failed} failed`);
 if (failed) {
   console.log('failures:');

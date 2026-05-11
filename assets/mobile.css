@@ -1,0 +1,55 @@
+/* Mobile + touch overrides for websh-m.
+ * Loaded conditionally via media query in <head>.
+ * Goals: edge-to-edge terminal, ≥44px tap targets, room for quick-reply,
+ * safe-area-inset support for iOS notch, accessible focus rings.
+ */
+
+/* Tabs / pane chrome */
+.pane-tab, .pane-tab-close {
+  min-height: 44px;
+  padding: 8px 12px;
+  font-size: 14px;
+}
+
+/* Toolbar shrink */
+header, .header, #toolbar { padding: 6px 8px; font-size: 14px; }
+
+/* Terminal area: leave room for quick-reply (44px) above keyboard */
+#terminal, .xterm, .terminal-wrap {
+  bottom: calc(44px + env(safe-area-inset-bottom, 0px)) !important;
+}
+
+/* Quick-reply bar */
+#mobile-quickreply {
+  position: fixed; left: 0; right: 0;
+  bottom: env(safe-area-inset-bottom, 0px);
+  height: 44px;
+  background: #1a1a1a;
+  border-top: 1px solid #2da64f;
+  display: flex; align-items: stretch; justify-content: space-around;
+  z-index: 1000;
+}
+#mobile-quickreply button {
+  flex: 1; background: transparent; color: #ddd; border: none;
+  border-right: 1px solid #333;
+  font-family: monospace; font-size: 13px; min-height: 44px;
+}
+#mobile-quickreply button:last-child { border-right: none; }
+#mobile-quickreply button:active { background: #2da64f; color: #000; }
+#mobile-quickreply button.latched { background: #2da64f; color: #000; }
+#mobile-quickreply button:focus-visible {
+  outline: 2px solid #2da64f; outline-offset: -2px;
+}
+
+/* Install hint banner */
+#install-hint {
+  position: fixed; left: 8px; right: 8px;
+  bottom: calc(60px + env(safe-area-inset-bottom, 0px));
+  background: #2da64f; color: #000; padding: 10px 12px;
+  border-radius: 6px; font-size: 13px; z-index: 1001;
+  box-shadow: 0 2px 8px rgba(0,0,0,0.5);
+}
+#install-hint .close {
+  float: right; background: none; border: none; color: #000;
+  font-size: 22px; line-height: 1; padding: 4px 8px;
+}
