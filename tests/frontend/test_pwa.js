@@ -78,6 +78,19 @@ const jsUpdated = fs.readFileSync(path.join(REPO, 'websh.js'), 'utf8');
 ok(jsUpdated.includes('serviceWorker') && jsUpdated.includes('register'),
    'websh.js registers the service worker');
 
+// ── Task 24: SW push handler with Open/Acknowledge actions ─────────
+// Re-read swSrc to pick up push handler additions.
+const swSrc2 = fs.readFileSync(path.join(REPO, 'assets', 'service-worker.js'), 'utf8');
+
+ok(swSrc2.includes("addEventListener('push'"),
+   'SW has push event handler');
+ok(swSrc2.includes('showNotification'),
+   'push handler shows a Notification');
+ok(swSrc2.includes("'Open'") || swSrc2.includes('"Open"'),
+   'notification has Open action');
+ok(swSrc2.includes("'Acknowledge'") || swSrc2.includes('"Acknowledge"'),
+   'notification has Acknowledge action');
+
 console.log(`pwa-auth: ${passed} passed, ${failed} failed`);
 if (failed) {
   console.log('failures:');

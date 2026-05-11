@@ -38,3 +38,28 @@ self.addEventListener('fetch', (event) => {
     caches.match(event.request).then((hit) => hit || fetch(event.request))
   );
 });
+
+self.addEventListener('push', (event) => {
+  let payload = {};
+  try { if (event.data) payload = event.data.json(); } catch (_) {}
+
+  const title = payload.type === 'stop' ? 'Agent finished' : 'websh-m';
+  const body = payload.type === 'stop'
+    ? `Session ${payload.session_id || ''} just finished.`
+    : (payload.message || '');
+
+  event.waitUntil(
+    self.registration.showNotification(title, {
+      body,
+      icon: '/assets/websh-logo-green.svg',
+      badge: '/assets/websh-logo-green.svg',
+      tag: 'websh-m-' + (payload.session_id || 'unknown'),
+      renotify: true,
+      data: payload,
+      actions: [
+        { action: 'open', title: 'Open' },
+        { action: 'acknowledge', title: 'Acknowledge' },
+      ],
+    })
+  );
+});
