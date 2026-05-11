@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-websh — lightweight SSH terminal backend.
+websh-m — mobile-first SSH terminal backend with push notifications.
 
 REST API server that manages SSH sessions via PTY.
 Designed to run on shared hosting with Python 3.5+, zero dependencies.
@@ -3087,7 +3087,7 @@ def main():
     signal.signal(signal.SIGINT, shutdown)
     signal.signal(signal.SIGTERM, shutdown)
 
-    _log("INFO", "websh v{} listening on http://{}:{}".format(
+    _log("INFO", "websh-m v{} listening on http://{}:{}".format(
         __version__, HOST, PORT))
     if ACCESS_LOG_PATH:
         _log("INFO", "access log: {}".format(ACCESS_LOG_PATH))
