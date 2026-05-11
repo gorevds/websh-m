@@ -2380,6 +2380,34 @@ class Handler(BaseHTTPRequestHandler):
         subs.remove_by_endpoint(endpoint)
         self._json({"ok": True})
 
+    def _handle_notify_config(self):
+        identity = self._check_auth()
+        if not identity or identity.get("anonymous"):
+            self.send_error(401)
+            return
+        # action is "sessions/<id>/notify-config"; split to extract <id>
+        action = self._resolve_action()
+        parts = action.split("/")
+        # sessions/<id>/notify-config → ['sessions', '<id>', 'notify-config']
+        if len(parts) != 3 or not parts[1]:
+            self._json({"error": "bad_path"}, 400)
+            return
+        session_id = parts[1]
+        body = self._read_json_body()
+        on_hook = bool(body.get("on_hook", False))
+        user = identity["user"]
+        ss = getattr(self.server, "_state_store", None)
+        if ss is None:
+            self._json({"error": "state_disabled"}, 503)
+            return
+
+        def mutator(data):
+            cfg = data.setdefault("notify_config", {})
+            cfg[session_id] = {"on_hook": on_hook, "user": user}
+
+        ss.update(mutator)
+        self._json({"on_hook": on_hook})
+
     def _serve_static(self, filename, content_type):
         """Serve a static file from the script directory."""
         filepath = os.path.join(_SCRIPT_DIR, filename)
@@ -2424,6 +2452,8 @@ class Handler(BaseHTTPRequestHandler):
             self._handle_auth_logout()
         elif action == "push/subscribe":
             self._handle_push_subscribe()
+        elif action.startswith("sessions/") and action.endswith("/notify-config"):
+            self._handle_notify_config()
         else:
             self._json({"error": "not found"}, 404)
 

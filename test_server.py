@@ -6884,5 +6884,84 @@ class TestPushSubscribeEndpoint(_AuthHTTPBase):
             self.assertEqual(e.code, 401)
 
 
+class TestNotifyConfig(_AuthHTTPBase):
+    PORT = 18906
+
+    def setUp(self):
+        super().setUp()
+        import json
+        import urllib.request
+
+        with urllib.request.urlopen(
+            urllib.request.Request(
+                f"http://127.0.0.1:{self.PORT}/api/auth/token",
+                method="POST",
+                data=json.dumps(
+                    {"user": "alice", "password": "secret", "device": "iphone"}
+                ).encode(),
+                headers={"Content-Type": "application/json"},
+            )
+        ) as r:
+            self.token = json.loads(r.read())["token"]
+
+    def test_set_returns_state(self):
+        import json
+        import urllib.request
+
+        with urllib.request.urlopen(
+            urllib.request.Request(
+                f"http://127.0.0.1:{self.PORT}/api/sessions/sess-1/notify-config",
+                method="POST",
+                data=json.dumps({"on_hook": True}).encode(),
+                headers={
+                    "Authorization": "Bearer " + self.token,
+                    "Content-Type": "application/json",
+                },
+            )
+        ) as r:
+            self.assertEqual(r.status, 200)
+            body = json.loads(r.read())
+            self.assertTrue(body["on_hook"])
+
+    def test_set_persists_user_binding(self):
+        # Set, then verify state file contains the user mapping
+        import json
+        import os
+        import urllib.request
+
+        urllib.request.urlopen(
+            urllib.request.Request(
+                f"http://127.0.0.1:{self.PORT}/api/sessions/sess-2/notify-config",
+                method="POST",
+                data=json.dumps({"on_hook": True}).encode(),
+                headers={
+                    "Authorization": "Bearer " + self.token,
+                    "Content-Type": "application/json",
+                },
+            )
+        )
+        with open(os.environ["WEBSH_M_STATE"]) as f:
+            state = json.load(f)
+        self.assertEqual(state["notify_config"]["sess-2"]["user"], "alice")
+        self.assertTrue(state["notify_config"]["sess-2"]["on_hook"])
+
+    def test_requires_auth(self):
+        import urllib.error
+        import urllib.request
+
+        try:
+            urllib.request.urlopen(
+                urllib.request.Request(
+                    f"http://127.0.0.1:{self.PORT}/api/sessions/sess-3/notify-config",
+                    method="POST",
+                    data=b"{}",
+                    headers={"Content-Type": "application/json"},
+                )
+            )
+            self.fail("expected 401")
+        except urllib.error.HTTPError as e:
+            self.assertEqual(e.code, 401)
+
+
 if __name__ == "__main__":
     unittest.main()
