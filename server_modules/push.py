@@ -8,9 +8,12 @@ This module is built up across Phase 3 tasks 11–14:
 """
 
 import base64
+import json
+import time
 
-from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives.asymmetric import utils as asym_utils
 
 
 def _b64url(b: bytes) -> bytes:
@@ -68,3 +71,26 @@ class WebPush:
 
     def public_key_b64url(self) -> str:
         return _b64url(self.public_key_uncompressed()).decode("ascii")
+
+    def _vapid_jwt(self, endpoint_origin: str) -> str:
+        """Build a signed VAPID JWS (RFC 8292) for the given push origin.
+
+        Header is ``{"typ":"JWT","alg":"ES256"}``; payload carries
+        ``aud`` (the push origin), ``exp`` (12h ahead), and ``sub``
+        (the configured contact URI). Signature is ECDSA P-256/SHA-256,
+        with the DER signature converted to the raw r||s 64-byte form
+        required by JWS ES256.
+        """
+        header = {"typ": "JWT", "alg": "ES256"}
+        payload = {
+            "aud": endpoint_origin,
+            "exp": int(time.time()) + 12 * 3600,
+            "sub": self._vapid_subject,
+        }
+        h_b64 = _b64url(json.dumps(header, separators=(",", ":")).encode())
+        p_b64 = _b64url(json.dumps(payload, separators=(",", ":")).encode())
+        signing_input = h_b64 + b"." + p_b64
+        der_sig = self._priv.sign(signing_input, ec.ECDSA(hashes.SHA256()))
+        r, s = asym_utils.decode_dss_signature(der_sig)
+        raw_sig = r.to_bytes(32, "big") + s.to_bytes(32, "big")
+        return (signing_input + b"." + _b64url(raw_sig)).decode("ascii")

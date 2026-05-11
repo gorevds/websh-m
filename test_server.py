@@ -6559,5 +6559,42 @@ class TestVapidKeypair(unittest.TestCase):
         self.assertEqual(push2.public_key_uncompressed(), pub1)
 
 
+class TestVapidJwt(unittest.TestCase):
+    def setUp(self):
+        from server_modules import push, state_store
+
+        self.tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".json")
+        self.tmp.close()
+        os.unlink(self.tmp.name)
+        self.store = state_store.StateStore(self.tmp.name)
+        self.push = push.WebPush(self.store, vapid_subject="mailto:a@b.com")
+
+    def tearDown(self):
+        if os.path.exists(self.tmp.name):
+            os.unlink(self.tmp.name)
+
+    def test_jwt_has_three_parts(self):
+        jwt = self.push._vapid_jwt("https://push.example.com")
+        # Three base64url segments, two dots, no '=' padding.
+        self.assertEqual(jwt.count("."), 2)
+        self.assertNotIn("=", jwt)
+        parts = jwt.split(".")
+        self.assertEqual(len(parts), 3)
+        # JWS ES256 signature is exactly 64 bytes (r||s, 32 each).
+        sig_b64 = parts[2]
+        sig_b64 += "=" * (-len(sig_b64) % 4)
+        sig = base64.urlsafe_b64decode(sig_b64)
+        self.assertEqual(len(sig), 64)
+
+    def test_jwt_payload_includes_aud_exp_sub(self):
+        jwt = self.push._vapid_jwt("https://push.example.com")
+        payload_b64 = jwt.split(".")[1]
+        payload_b64 += "=" * (-len(payload_b64) % 4)
+        payload = json.loads(base64.urlsafe_b64decode(payload_b64))
+        self.assertEqual(payload["aud"], "https://push.example.com")
+        self.assertIn("exp", payload)
+        self.assertEqual(payload["sub"], "mailto:a@b.com")
+
+
 if __name__ == "__main__":
     unittest.main()
