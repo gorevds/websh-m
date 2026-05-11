@@ -1945,6 +1945,8 @@ def _make_stub_session_cls(spawn_delay=0.0):
             tmux_cmd="tmux",
             tmux_options=None,
             client_ip=None,
+            notify_url=None,
+            notify_secret=None,
         ):
             if spawn_delay:
                 time.sleep(spawn_delay)
@@ -7367,6 +7369,224 @@ class TestNotifyEndpoint(_AuthHTTPBase):
         self.assertIsNotNone(last_err, "rate-limit never fired in 11 calls")
         self.assertEqual(last_err.code, 429)
         self.assertEqual(last_err.headers.get("Retry-After"), "60")
+
+
+class TestSshCommandBuilder(unittest.TestCase):
+    """ssh_command.build + build_env_prefix.
+
+    build() is the standalone form (used by tests and any future caller
+    that wants a from-scratch argv). build_env_prefix() exposes only the
+    'WEBSH_FOO=...' fragment so the existing SSHSession._spawn can splice
+    it into its already-tmux-aware remote command without losing the
+    persistent-session machinery.
+    """
+
+    def test_env_prefix_present_when_session_id_provided(self):
+        from server_modules import ssh_command as sc
+
+        cmd = sc.build(
+            host="example.com",
+            user="dev",
+            port=22,
+            session_id="sess-1",
+            notify_url="https://my-websh-m/api/notify",
+            notify_secret="SUPER",
+        )
+        joined = " ".join(cmd)
+        self.assertIn("WEBSH_SESSION_ID='sess-1'", joined)
+        self.assertIn("WEBSH_NOTIFY_URL='https://my-websh-m/api/notify'", joined)
+        self.assertIn("WEBSH_NOTIFY_SECRET='SUPER'", joined)
+
+    def test_no_prefix_when_no_session_id(self):
+        from server_modules import ssh_command as sc
+
+        cmd = sc.build(host="example.com", user="dev", port=22)
+        joined = " ".join(cmd)
+        self.assertNotIn("WEBSH_SESSION_ID", joined)
+        self.assertNotIn("WEBSH_NOTIFY_URL", joined)
+        self.assertNotIn("WEBSH_NOTIFY_SECRET", joined)
+
+    def test_shell_escapes_metachars(self):
+        """Single-quote, $, newline, backslash in any of the three values
+        must not break out of the single-quoted bash literal.
+
+        The session_id is server-generated today (so an attacker would
+        need to compromise the server to influence it) but defence in
+        depth matters — if a future endpoint ever lets a user-supplied
+        string flow into a session id, the escape stops the injection.
+        """
+        from server_modules import ssh_command as sc
+
+        cmd = sc.build(
+            host="ex.com",
+            user="dev",
+            port=22,
+            session_id="a'b$c\nd",
+            notify_url="https://x/?q='evil'",
+            notify_secret=r"a\b'c",
+        )
+        joined = " ".join(cmd)
+        # The single-quote-safe trick: 'abc'\''def' is a valid POSIX
+        # shell literal expanding to abc'def. We assert the start of
+        # the escaped fragment so the test doesn't fragile-couple to
+        # the full quoted-newline rendering.
+        self.assertIn("WEBSH_SESSION_ID='a'\\''b$c", joined)
+        self.assertIn("WEBSH_NOTIFY_URL='https://x/?q='\\''evil'\\''", joined)
+        self.assertIn("WEBSH_NOTIFY_SECRET='a\\b'\\''c'", joined)
+
+    def test_build_env_prefix_helper_returns_quoted_fragment(self):
+        """Direct helper for callers that already have an argv builder
+        and only need the env prefix string. Used by SSHSession._spawn
+        for the non-persistent path.
+        """
+        from server_modules import ssh_command as sc
+
+        prefix = sc.build_env_prefix(
+            session_id="sess-X",
+            notify_url="https://h/api/notify",
+            notify_secret="abc",
+        )
+        # Empty when nothing supplied — caller can splice unconditionally.
+        self.assertEqual(sc.build_env_prefix(), "")
+        # Order: SESSION_ID, NOTIFY_URL, NOTIFY_SECRET. Stable so a
+        # downstream test reading os.environ order can rely on it.
+        self.assertEqual(
+            prefix,
+            "WEBSH_SESSION_ID='sess-X' "
+            "WEBSH_NOTIFY_URL='https://h/api/notify' "
+            "WEBSH_NOTIFY_SECRET='abc'",
+        )
+
+    def test_connect_passes_notify_secret_to_session(self):
+        """End-to-end: /api/connect mints a per-session secret via the
+        notify webhook and threads it through to SSHSession's __init__.
+
+        We patch ``server.SSHSession`` with a stub that records its
+        kwargs so we can assert the secret made it through without
+        actually forking ssh. The notify-config side is irrelevant
+        here — we're testing the wiring, not the dispatch path.
+        """
+        import json
+        import os
+        import shutil
+        import tempfile
+        import threading
+        import time
+
+        # Stand up an _AuthHTTPBase-style server inline so we can swap
+        # SSHSession before any /api/connect runs.
+        tmpdir = tempfile.mkdtemp()
+        cfg_path = os.path.join(tmpdir, "websh.json")
+        with open(cfg_path, "w") as f:
+            json.dump({"users": [{"name": "alice", "password": "secret"}]}, f)
+        prev_cfg = os.environ.get("WEBSH_CONFIG")
+        prev_state = os.environ.get("WEBSH_M_STATE")
+        prev_disable = os.environ.get("WEBSH_M_DISABLE_STATE")
+        os.environ["WEBSH_CONFIG"] = cfg_path
+        os.environ["WEBSH_M_STATE"] = os.path.join(tmpdir, "state.json")
+        os.environ.pop("WEBSH_M_DISABLE_STATE", None)
+        server._config_cache = None
+        server._config_mtime = 0
+
+        captured = {}
+        StubCls = _make_stub_session_cls()
+
+        class RecordingStub(StubCls):
+            def __init__(self, *a, **kw):
+                captured.update(kw)
+                super().__init__(*a, **kw)
+
+        prev_session_cls = server.SSHSession
+        server.SSHSession = RecordingStub
+
+        PORT = 18909
+        server.PORT = PORT
+        server.HOST = "127.0.0.1"
+        httpd = server.Server(("127.0.0.1", PORT), server.Handler)
+        thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+        thread.start()
+        time.sleep(0.2)
+        try:
+            body, code = self._post_to(
+                PORT,
+                "/api/connect",
+                {
+                    "host": "example.com",
+                    "username": "dev",
+                    "password": "p",
+                    "cols": 80,
+                    "rows": 24,
+                },
+            )
+            self.assertEqual(code, 200, f"connect failed: {body}")
+            # SSHSession got both env wires.
+            self.assertIsNotNone(captured.get("notify_secret"))
+            self.assertGreaterEqual(len(captured["notify_secret"]), 32)
+            self.assertIsNotNone(captured.get("notify_url"))
+            self.assertTrue(captured["notify_url"].endswith("/api/notify"))
+            # Secret is the same value the notify webhook would
+            # validate — round-trip via the webhook's validate path.
+            self.assertTrue(
+                httpd._notify_webhook.validate(body["session_id"], captured["notify_secret"])
+            )
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+            server.SSHSession = prev_session_cls
+            for k, prev in (
+                ("WEBSH_CONFIG", prev_cfg),
+                ("WEBSH_M_STATE", prev_state),
+                ("WEBSH_M_DISABLE_STATE", prev_disable),
+            ):
+                if prev is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = prev
+            server._config_cache = None
+            server._config_mtime = 0
+            shutil.rmtree(tmpdir, ignore_errors=True)
+
+    def _post_to(self, port, path, body):
+        import json
+        import urllib.error
+        import urllib.request
+
+        data = json.dumps(body).encode("utf-8")
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{port}{path}",
+            data=data,
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=5) as r:
+                return json.loads(r.read().decode("utf-8")), r.getcode()
+        except urllib.error.HTTPError as e:
+            return json.loads(e.read().decode("utf-8") or "{}"), e.code
+
+    def test_build_env_exports_for_multi_statement_remote_cmd(self):
+        """Export form survives across `;` separators — needed for the
+        persistent-tmux path where the remote command backgrounds a
+        watchdog before exec'ing tmux. Inline-prefix only attaches env
+        to the immediate exec; an export propagates to every child.
+        """
+        from server_modules import ssh_command as sc
+
+        # Empty case — splices unconditionally without breaking syntax.
+        self.assertEqual(sc.build_env_exports(), "")
+        exports = sc.build_env_exports(
+            session_id="sess-X",
+            notify_url="https://h/api/notify",
+            notify_secret="s'ecret",
+        )
+        # Trailing "; " so the concat-with-next-statement form reads
+        # naturally and remains a valid shell sequence.
+        self.assertTrue(exports.endswith("; "))
+        self.assertIn("export WEBSH_SESSION_ID='sess-X'", exports)
+        self.assertIn("export WEBSH_NOTIFY_URL='https://h/api/notify'", exports)
+        # Single-quote in the secret is escaped via the close-quote /
+        # reopen trick. Final literal value parses as: s'ecret
+        self.assertIn("export WEBSH_NOTIFY_SECRET='s'\\''ecret'", exports)
 
 
 if __name__ == "__main__":

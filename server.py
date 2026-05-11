@@ -1047,6 +1047,8 @@ class SSHSession:
         tmux_cmd="tmux",
         tmux_options=None,
         client_ip=None,
+        notify_url=None,
+        notify_secret=None,
     ):
         self.id = session_id
         # Source IP that opened this session — kept here only so the
@@ -1093,6 +1095,13 @@ class SSHSession:
         self._exit_status = None
         self._key_file = None
         self._ssh_options = ssh_options or {}
+        # websh-m notify wiring — surfaced to the remote shell via env
+        # vars so an agent stop-hook can POST to /api/notify with the
+        # per-session secret. None disables injection entirely
+        # (preserves legacy behavior for the WEBSH_M_DISABLE_STATE
+        # test path that instantiates Server without a notify webhook).
+        self._notify_url = notify_url or None
+        self._notify_secret = notify_secret or None
         self.persistent = bool(persistent and slot_id)
         self.slot_id = slot_id if self.persistent else None
         self.tmux_cmd = tmux_cmd if _TMUX_CMD_RE.match(tmux_cmd or "") else "tmux"
@@ -1181,9 +1190,14 @@ class SSHSession:
                 "ControlPersist=no",
             ]
         )
-        if self.persistent:
-            # Force remote TTY allocation — required when ssh has a trailing
-            # remote command (default is no TTY, but tmux needs one).
+        # Both persistent and notify-injecting non-persistent paths
+        # require remote TTY allocation: any non-default remote command
+        # would otherwise run without a PTY on the remote, and our
+        # frontend reads a PTY transcript. The non-injecting non-
+        # persistent path keeps the legacy "no -tt, default login
+        # shell" behavior so we don't regress vanilla websh sessions.
+        wants_remote_cmd = self.persistent or bool(self._notify_url or self._notify_secret)
+        if wants_remote_cmd:
             ssh_cmd.insert(1, "-tt")
 
         if self._key_file:
@@ -1202,11 +1216,33 @@ class SSHSession:
             # When TMUX_IDLE_TTL > 0 the remote command also spawns a
             # watchdog that reaps the session after TTL seconds idle.
             # slot_id + tmux_cmd are validated so no escaping needed.
-            ssh_cmd.append(
-                _build_remote_command(
-                    self.slot_id, self.tmux_cmd, TMUX_IDLE_TTL, tmux_options=self._tmux_options
-                )
+            from server_modules import ssh_command as _ssh_cmd_mod
+
+            remote = _build_remote_command(
+                self.slot_id, self.tmux_cmd, TMUX_IDLE_TTL, tmux_options=self._tmux_options
             )
+            # `export` form (not inline-prefix) so the vars survive
+            # across the watchdog-backgrounding `;` and reach the tmux
+            # child shell. Single-quote-safe via ssh_command._q.
+            exports = _ssh_cmd_mod.build_env_exports(
+                session_id=self.id,
+                notify_url=self._notify_url,
+                notify_secret=self._notify_secret,
+            )
+            ssh_cmd.append(exports + remote if exports else remote)
+        elif self._notify_url or self._notify_secret:
+            # Non-persistent + notify wiring: append a remote command
+            # that inlines WEBSH_* env vars and execs the login shell.
+            # `exec $SHELL -l` matches the implicit ssh default and
+            # keeps environment files / .profile semantics intact.
+            from server_modules import ssh_command as _ssh_cmd_mod
+
+            prefix = _ssh_cmd_mod.build_env_prefix(
+                session_id=self.id,
+                notify_url=self._notify_url,
+                notify_secret=self._notify_secret,
+            )
+            ssh_cmd.append(f"{prefix} exec $SHELL -l")
 
         pid, fd = pty.fork()
         if pid == 0:
@@ -2798,6 +2834,27 @@ class Handler(BaseHTTPRequestHandler):
                     return
             sessions[sid] = _SessionPlaceholder(client_ip=ip, is_background=is_bg)
 
+        # Mint the per-session notify secret + URL before spawning ssh
+        # so the env vars can be inlined into the remote command. Both
+        # fields are None when the server was booted with state
+        # disabled (test path), in which case SSHSession falls back to
+        # the legacy no-env-injection behavior.
+        notify_url = None
+        notify_secret = None
+        nw = getattr(self.server, "_notify_webhook", None)
+        if nw is not None:
+            notify_secret = nw.issue_session_secret(sid)
+            # Reconstruct the public URL. X-Forwarded-Proto is the
+            # canonical signal that a reverse proxy terminated TLS;
+            # falling back to http is correct for a direct-connect
+            # local dev setup. The Host header carries the public
+            # hostname:port the agent will POST to.
+            proto = self.headers.get("X-Forwarded-Proto", "http")
+            if proto not in ("http", "https"):
+                proto = "http"
+            host_hdr = self.headers.get("Host", f"127.0.0.1:{PORT}")
+            notify_url = f"{proto}://{host_hdr}/api/notify"
+
         session = None
         try:
             session = SSHSession(
@@ -2816,6 +2873,8 @@ class Handler(BaseHTTPRequestHandler):
                 tmux_cmd=tmux_cmd,
                 tmux_options=tmux_options,
                 client_ip=ip,
+                notify_url=notify_url,
+                notify_secret=notify_secret,
             )
             with sessions_lock:
                 # Swap placeholder for the real Session. The slot was
