@@ -814,6 +814,9 @@ def load_config():
         denied_host_set, denied_net_list = _parse_denied_hosts(cfg.get("denied_hosts"))
         # websh-m: app-level users for bearer-token auth. Each entry:
         # {"name": "alice", "password": "secret"}. List may be absent.
+        #
+        # users: [{"name": str, "password": str}] — plaintext for v0.1.0.
+        # TODO(pre-v1.0): switch to PHC argon2id hashes. See _check_user_password.
         users_raw = cfg.get("users", []) or []
         users = []
         for u in users_raw:
@@ -873,6 +876,13 @@ def find_config_connection(name):
     return None
 
 
+# Auth password handling for websh-m v0.1.0.
+#
+# NOTE — plaintext password storage. Acceptable for single-tenant self-hosted
+# v0.1.0 (administrator is the sole user, file is mode 0600), NOT acceptable
+# for shared / multi-tenant deployments. Pre-v1.0 stable, migrate to argon2id
+# (or another PHC-winner) with per-user salt. See plan Task 8 + Phase 2 risk
+# register in docs/superpowers/specs/2026-05-11-websh-mobile-pwa-design.md.
 def _check_user_password(user: str, password: str) -> bool:
     """Verify an app-level (user, password) against config['users'].
 
