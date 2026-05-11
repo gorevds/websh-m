@@ -6778,5 +6778,28 @@ class TestPushSubs(unittest.TestCase):
         self.assertEqual(endpoints, {f"https://p/{i}" for i in range(N)})
 
 
+class TestVapidKeyEndpoint(_AuthHTTPBase):
+    PORT = 18904
+
+    def test_returns_base64url_pubkey(self):
+        import json
+        import urllib.request
+
+        with urllib.request.urlopen(f"http://127.0.0.1:{self.PORT}/api/push/vapid-key") as r:
+            self.assertEqual(r.status, 200)
+            body = json.loads(r.read())
+            self.assertIn("public_key", body)
+            # uncompressed P-256 pub is 65 bytes → 87 chars urlsafe b64 unpadded
+            self.assertEqual(len(body["public_key"]), 87)
+            self.assertNotIn("=", body["public_key"])
+
+    def test_no_auth_required(self):
+        # Same call without any Authorization header succeeds
+        import urllib.request
+
+        with urllib.request.urlopen(f"http://127.0.0.1:{self.PORT}/api/push/vapid-key") as r:
+            self.assertEqual(r.status, 200)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -2333,6 +2333,15 @@ class Handler(BaseHTTPRequestHandler):
         # Always 200 — logout is idempotent and doesn't leak token validity.
         self._json({"ok": True}, 200)
 
+    # ── Push handlers ───────────────────────────────────────────────
+
+    def _handle_vapid_key(self):
+        wp = getattr(self.server, "_web_push", None)
+        if wp is None:
+            self._json({"error": "push_disabled"}, 503)
+            return
+        self._json({"public_key": wp.public_key_b64url()})
+
     def _serve_static(self, filename, content_type):
         """Serve a static file from the script directory."""
         filepath = os.path.join(_SCRIPT_DIR, filename)
@@ -2403,6 +2412,8 @@ class Handler(BaseHTTPRequestHandler):
             self._json(config_public())
         elif action == "ping":
             self._json({"ok": True, "version": __version__})
+        elif action == "push/vapid-key":
+            self._handle_vapid_key()
         elif action == "tmux_capture":
             self._tmux_capture()
         elif action == "ls":
@@ -3405,6 +3416,8 @@ class Server(ThreadingMixIn, HTTPServer):
             self._token_auth = None
             return
 
+        from server_modules import push as _push_mod
+        from server_modules import push_subs as _push_subs_mod
         from server_modules import state_store as _state_store_mod
         from server_modules import struct_log as _struct_log_mod
         from server_modules import token_auth as _token_auth_mod
@@ -3416,6 +3429,8 @@ class Server(ThreadingMixIn, HTTPServer):
         self._state_store = _state_store_mod.StateStore(state_path)
         self._log = _struct_log_mod.get_logger("websh-m")
         self._token_auth = _token_auth_mod.TokenAuth(self._state_store)
+        self._web_push = _push_mod.WebPush(self._state_store)
+        self._push_subs = _push_subs_mod.PushSubs(self._state_store)
 
 
 def _warn_per_ip_misconfig():
@@ -3472,6 +3487,8 @@ def main():
         "boot",
         version=__version__,
         state_path=server._state_store._path,
+        push_available=True,
+        vapid_pubkey_prefix=server._web_push.public_key_b64url()[:10],
     )
 
     _log("INFO", f"websh-m v{__version__} listening on http://{HOST}:{PORT}")
