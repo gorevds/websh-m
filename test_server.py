@@ -5860,5 +5860,35 @@ class TestStateStore(unittest.TestCase):
         self.assertEqual(data["k49"], 49)
 
 
+class TestStructLog(unittest.TestCase):
+    def test_emits_json_line(self):
+        import io
+        import json
+
+        from server_modules import struct_log
+
+        buf = io.StringIO()
+        log = struct_log.get_logger("test", stream=buf)
+        log.info("hello", user="alice", session="s1")
+        rec = json.loads(buf.getvalue().strip())
+        self.assertEqual(rec["msg"], "hello")
+        self.assertEqual(rec["level"], "INFO")
+        self.assertEqual(rec["user"], "alice")
+        self.assertIn("ts", rec)
+
+    def test_redacts_secret_kwargs(self):
+        import io
+        import json
+
+        from server_modules import struct_log
+
+        buf = io.StringIO()
+        log = struct_log.get_logger("test", stream=buf)
+        log.info("connecting", password="hunter2", token="abcdef123456")
+        rec = json.loads(buf.getvalue().strip())
+        self.assertEqual(rec["password"], "***")
+        self.assertEqual(rec["token"], "***")
+
+
 if __name__ == "__main__":
     unittest.main()
