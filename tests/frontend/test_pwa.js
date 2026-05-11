@@ -178,6 +178,16 @@ ok(pushSrc.includes('/api/push/subscribe'),
 ok(pushSrc.includes('WebshPush'),
    'exposes window.WebshPush');
 
+// ── Task 32: iOS install hint banner ────────────────────────────────
+ok(jsSrc.includes('install-hint'),
+   'websh.js has install-hint element id');
+ok(jsSrc.includes('standalone') || jsSrc.includes('display-mode'),
+   'detects PWA installed state');
+ok(jsSrc.includes('sessionStorage'),
+   'remembers dismissal for the session');
+ok(jsSrc.includes('iPhone') || jsSrc.includes('iPad'),
+   'has iOS detection');
+
 console.log(`pwa-auth: ${passed} passed, ${failed} failed`);
 if (failed) {
   console.log('failures:');

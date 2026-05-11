@@ -3101,3 +3101,30 @@ async function openPushSetupModal(sessionId) {
 }
 
 window.openPushSetupModal = openPushSetupModal;
+
+// ── iOS Add-to-Home-Screen install hint (Task 32) ────────────────────
+
+function isPwaInstalled() {
+  if (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) return true;
+  if (window.navigator.standalone === true) return true;  // legacy iOS
+  return false;
+}
+function isIos() {
+  return /iPad|iPhone|iPod/.test(navigator.userAgent) && !window.MSStream;
+}
+
+function maybeShowInstallHint() {
+  if (isPwaInstalled()) return;
+  if (sessionStorage.getItem('install-hint-dismissed')) return;
+  const el = document.createElement('div');
+  el.id = 'install-hint';
+  el.innerHTML = isIos()
+    ? 'Add <strong>websh-m</strong> to your home screen for push notifications. Tap <strong>Share</strong> → <strong>Add to Home Screen</strong>. <button class="close" aria-label="dismiss">&times;</button>'
+    : 'Install <strong>websh-m</strong> as an app from your browser menu to enable push. <button class="close" aria-label="dismiss">&times;</button>';
+  document.body.appendChild(el);
+  el.querySelector('.close').onclick = () => {
+    sessionStorage.setItem('install-hint-dismissed', '1');
+    el.remove();
+  };
+}
+window.addEventListener('DOMContentLoaded', maybeShowInstallHint);
