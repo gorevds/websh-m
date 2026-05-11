@@ -20,13 +20,14 @@ sys.path.insert(0, os.path.dirname(__file__))
 import server
 
 
-class _FakeNotifyMixin(object):
+class _FakeNotifyMixin:
     """Mixin for in-test fake sessions: provides the surface that the
     real Session.wait_for_data + _signal contract expects, but as a
     cheap no-op. Tests that need to exercise the real signal-then-wake
     path use Session itself (see TestSessionNotify); fakes here are
     for higher-level protocol tests where the wait helper just needs
     to not blow up and let the loop tick forward."""
+
     _data_event = None
     # The /api/stream handler now enforces "at most one stream per
     # session" by reading-then-setting this attribute under sessions_lock.
@@ -70,6 +71,7 @@ class TestConfigLoading(unittest.TestCase):
 
     def tearDown(self):
         import shutil
+
         shutil.rmtree(self.tmpdir)
 
     def _write_config(self, data):
@@ -99,13 +101,20 @@ class TestConfigLoading(unittest.TestCase):
         self.assertFalse(cfg["restrict_hosts"])
 
     def test_valid_config(self):
-        self._write_config({
-            "restrict_hosts": True,
-            "connections": [
-                {"name": "prod", "host": "srv.example.com", "port": 22,
-                 "username": "admin", "password": "secret123"}
-            ]
-        })
+        self._write_config(
+            {
+                "restrict_hosts": True,
+                "connections": [
+                    {
+                        "name": "prod",
+                        "host": "srv.example.com",
+                        "port": 22,
+                        "username": "admin",
+                        "password": "secret123",
+                    }
+                ],
+            }
+        )
         cfg = server.load_config()
         self.assertTrue(cfg["restrict_hosts"])
         self.assertEqual(len(cfg["connections"]), 1)
@@ -113,9 +122,7 @@ class TestConfigLoading(unittest.TestCase):
         self.assertEqual(cfg["connections"][0]["password"], "secret123")
 
     def test_defaults_applied(self):
-        self._write_config({
-            "connections": [{"name": "minimal", "host": "example.com"}]
-        })
+        self._write_config({"connections": [{"name": "minimal", "host": "example.com"}]})
         cfg = server.load_config()
         conn = cfg["connections"][0]
         self.assertEqual(conn["port"], 22)
@@ -132,9 +139,7 @@ class TestConfigLoading(unittest.TestCase):
 
     def test_cache_reloads_on_change(self):
         """Config cache should reload when file is modified."""
-        self._write_config({
-            "connections": [{"name": "v1", "host": "a.com"}]
-        })
+        self._write_config({"connections": [{"name": "v1", "host": "a.com"}]})
         cfg1 = server.load_config()
         self.assertEqual(cfg1["connections"][0]["name"], "v1")
 
@@ -143,9 +148,7 @@ class TestConfigLoading(unittest.TestCase):
         # instead of a sleep avoids ~100 ms of wall-clock dead time
         # and is deterministic on filesystems with 1 s mtime
         # resolution.
-        self._write_config({
-            "connections": [{"name": "v2", "host": "b.com"}]
-        })
+        self._write_config({"connections": [{"name": "v2", "host": "b.com"}]})
         path = os.path.join(self.tmpdir, "websh.json")
         st = os.stat(path)
         os.utime(path, (st.st_atime, st.st_mtime + 1))
@@ -160,20 +163,22 @@ class TestFindConfigConnection(unittest.TestCase):
         self.tmpdir = tempfile.mkdtemp()
         path = os.path.join(self.tmpdir, "websh.json")
         with open(path, "w") as f:
-            json.dump({
-                "connections": [
-                    {"name": "alpha", "host": "a.com", "username": "u1",
-                     "password": "p1"},
-                    {"name": "beta", "host": "b.com", "username": "u2",
-                     "password": "p2"},
-                ]
-            }, f)
+            json.dump(
+                {
+                    "connections": [
+                        {"name": "alpha", "host": "a.com", "username": "u1", "password": "p1"},
+                        {"name": "beta", "host": "b.com", "username": "u2", "password": "p2"},
+                    ]
+                },
+                f,
+            )
         os.environ["WEBSH_CONFIG"] = path
         server._config_cache = None
         server._config_mtime = 0
 
     def tearDown(self):
         import shutil
+
         shutil.rmtree(self.tmpdir)
         os.environ.pop("WEBSH_CONFIG", None)
 
@@ -195,6 +200,7 @@ class TestIsHostAllowed(unittest.TestCase):
 
     def tearDown(self):
         import shutil
+
         shutil.rmtree(self.tmpdir)
         os.environ.pop("WEBSH_CONFIG", None)
 
@@ -214,13 +220,20 @@ class TestIsHostAllowed(unittest.TestCase):
         """When restrict_hosts is on, manual-path POSTs are always rejected —
         even if host/port/user match a configured connection. Callers must
         use the named connection path instead."""
-        self._write_config({
-            "restrict_hosts": True,
-            "connections": [
-                {"name": "srv", "host": "ok.com", "port": 22,
-                 "username": "admin", "password": "p"}
-            ]
-        })
+        self._write_config(
+            {
+                "restrict_hosts": True,
+                "connections": [
+                    {
+                        "name": "srv",
+                        "host": "ok.com",
+                        "port": 22,
+                        "username": "admin",
+                        "password": "p",
+                    }
+                ],
+            }
+        )
         self.assertFalse(server.is_host_allowed("ok.com", 22, "admin"))
         self.assertFalse(server.is_host_allowed("evil.com", 22, "x"))
 
@@ -250,8 +263,7 @@ class TestParseDeniedHosts(unittest.TestCase):
         self.assertEqual(str(n[1]), "::1/128")
 
     def test_cidr_ranges(self):
-        h, n = server._parse_denied_hosts(
-            ["10.0.0.0/8", "192.168.0.0/16", "fe80::/10"])
+        h, n = server._parse_denied_hosts(["10.0.0.0/8", "192.168.0.0/16", "fe80::/10"])
         self.assertEqual(h, frozenset())
         nets = [str(x) for x in n]
         self.assertIn("10.0.0.0/8", nets)
@@ -260,7 +272,8 @@ class TestParseDeniedHosts(unittest.TestCase):
 
     def test_mixed(self):
         h, n = server._parse_denied_hosts(
-            ["evil.com", "10.0.0.0/8", "127.0.0.1", "  ", "", None, 42])
+            ["evil.com", "10.0.0.0/8", "127.0.0.1", "  ", "", None, 42]
+        )
         self.assertEqual(h, frozenset({"evil.com"}))
         self.assertEqual(len(n), 2)
 
@@ -275,13 +288,13 @@ class TestResolveHostIPs(unittest.TestCase):
     """Unit tests for _resolve_host_ips."""
 
     def test_returns_empty_on_gaierror(self):
-        with unittest.mock.patch.object(server.socket, "getaddrinfo",
-                                        side_effect=server.socket.gaierror):
+        with unittest.mock.patch.object(
+            server.socket, "getaddrinfo", side_effect=server.socket.gaierror
+        ):
             self.assertEqual(server._resolve_host_ips("nope.example"), [])
 
     def test_returns_empty_on_unicode_error(self):
-        with unittest.mock.patch.object(server.socket, "getaddrinfo",
-                                        side_effect=UnicodeError):
+        with unittest.mock.patch.object(server.socket, "getaddrinfo", side_effect=UnicodeError):
             self.assertEqual(server._resolve_host_ips("​"), [])
 
     def test_returns_unique_addresses(self):
@@ -291,8 +304,7 @@ class TestResolveHostIPs(unittest.TestCase):
             (None, None, None, None, ("10.0.0.5", 0)),
             (None, None, None, None, ("fe80::1%eth0", 0)),
         ]
-        with unittest.mock.patch.object(server.socket, "getaddrinfo",
-                                        return_value=infos):
+        with unittest.mock.patch.object(server.socket, "getaddrinfo", return_value=infos):
             ips = server._resolve_host_ips("foo.example")
         self.assertEqual(len(ips), 2)
         self.assertEqual(str(ips[0]), "10.0.0.5")
@@ -309,8 +321,7 @@ class TestResolveHostIPs(unittest.TestCase):
             captured.append(host)
             return [(None, None, None, None, ("::1", 0, 0, 0))]
 
-        with unittest.mock.patch.object(server.socket, "getaddrinfo",
-                                        side_effect=fake_gai):
+        with unittest.mock.patch.object(server.socket, "getaddrinfo", side_effect=fake_gai):
             ips = server._resolve_host_ips("[::1]")
         self.assertEqual(captured, ["::1"])
         self.assertEqual([str(ip) for ip in ips], ["::1"])
@@ -325,8 +336,7 @@ class TestResolveHostIPs(unittest.TestCase):
             captured.append(host)
             raise server.socket.gaierror
 
-        with unittest.mock.patch.object(server.socket, "getaddrinfo",
-                                        side_effect=fake_gai):
+        with unittest.mock.patch.object(server.socket, "getaddrinfo", side_effect=fake_gai):
             server._resolve_host_ips("[evil")
             server._resolve_host_ips("evil]")
         self.assertEqual(captured, ["[evil", "evil]"])
@@ -343,8 +353,7 @@ class TestResolveHostIPs(unittest.TestCase):
             captured.append(host)
             raise server.socket.gaierror
 
-        with unittest.mock.patch.object(server.socket, "getaddrinfo",
-                                        side_effect=fake_gai):
+        with unittest.mock.patch.object(server.socket, "getaddrinfo", side_effect=fake_gai):
             server._resolve_host_ips("[]")
         self.assertEqual(captured, ["[]"])
 
@@ -363,8 +372,7 @@ class TestResolveHostIPs(unittest.TestCase):
         infos = [
             (None, None, None, None, ("::ffff:10.5.6.7", 0, 0, 0)),
         ]
-        with unittest.mock.patch.object(server.socket, "getaddrinfo",
-                                        return_value=infos):
+        with unittest.mock.patch.object(server.socket, "getaddrinfo", return_value=infos):
             ips = server._resolve_host_ips("foo.example")
         # Order matters: getaddrinfo's v6 first, synthesised v4 second.
         self.assertEqual(len(ips), 2)
@@ -377,8 +385,7 @@ class TestResolveHostIPs(unittest.TestCase):
         infos = [
             (None, None, None, None, ("2001:db8::1", 0, 0, 0)),
         ]
-        with unittest.mock.patch.object(server.socket, "getaddrinfo",
-                                        return_value=infos):
+        with unittest.mock.patch.object(server.socket, "getaddrinfo", return_value=infos):
             ips = server._resolve_host_ips("foo.example")
         self.assertEqual([str(ip) for ip in ips], ["2001:db8::1"])
 
@@ -391,6 +398,7 @@ class TestDeniedHosts(unittest.TestCase):
 
     def tearDown(self):
         import shutil
+
         shutil.rmtree(self.tmpdir)
         os.environ.pop("WEBSH_CONFIG", None)
 
@@ -405,8 +413,8 @@ class TestDeniedHosts(unittest.TestCase):
     def _patched_resolve(self, ip):
         """Patch _resolve_host_ips to deterministically return one IP."""
         return unittest.mock.patch.object(
-            server, "_resolve_host_ips",
-            return_value=[server.ipaddress.ip_address(ip)])
+            server, "_resolve_host_ips", return_value=[server.ipaddress.ip_address(ip)]
+        )
 
     def test_empty_deny_list_allows_all(self):
         self._write_config({"restrict_hosts": False, "connections": []})
@@ -414,28 +422,34 @@ class TestDeniedHosts(unittest.TestCase):
             self.assertTrue(server.is_host_allowed("public.example", 22, "u"))
 
     def test_hostname_exact_match_blocked(self):
-        self._write_config({
-            "restrict_hosts": False,
-            "denied_hosts": ["evil.example"],
-        })
+        self._write_config(
+            {
+                "restrict_hosts": False,
+                "denied_hosts": ["evil.example"],
+            }
+        )
         with self._patched_resolve("8.8.8.8"):
             self.assertFalse(server.is_host_allowed("evil.example", 22, "u"))
             self.assertFalse(server.is_host_allowed("EVIL.example", 22, "u"))
             self.assertTrue(server.is_host_allowed("ok.example", 22, "u"))
 
     def test_ip_literal_in_target_blocked_by_cidr(self):
-        self._write_config({
-            "restrict_hosts": False,
-            "denied_hosts": ["10.0.0.0/8"],
-        })
+        self._write_config(
+            {
+                "restrict_hosts": False,
+                "denied_hosts": ["10.0.0.0/8"],
+            }
+        )
         with self._patched_resolve("10.5.6.7"):
             self.assertFalse(server.is_host_allowed("10.5.6.7", 22, "u"))
 
     def test_loopback_blocked_by_cidr(self):
-        self._write_config({
-            "restrict_hosts": False,
-            "denied_hosts": ["127.0.0.0/8"],
-        })
+        self._write_config(
+            {
+                "restrict_hosts": False,
+                "denied_hosts": ["127.0.0.0/8"],
+            }
+        )
         with self._patched_resolve("127.0.0.1"):
             self.assertFalse(server.is_host_allowed("localhost", 22, "u"))
         with self._patched_resolve("127.5.5.5"):
@@ -444,47 +458,52 @@ class TestDeniedHosts(unittest.TestCase):
     def test_dns_resolves_to_denied_range_blocked(self):
         """The whole point: hostname looks innocent, but A record points
         into a denied range → blocked."""
-        self._write_config({
-            "restrict_hosts": False,
-            "denied_hosts": ["192.168.0.0/16"],
-        })
+        self._write_config(
+            {
+                "restrict_hosts": False,
+                "denied_hosts": ["192.168.0.0/16"],
+            }
+        )
         with self._patched_resolve("192.168.1.42"):
-            self.assertFalse(
-                server.is_host_allowed("looks-public.example", 22, "u"))
+            self.assertFalse(server.is_host_allowed("looks-public.example", 22, "u"))
 
     def test_dns_resolution_failure_fails_open(self):
         """When DNS doesn't resolve at all, we let the request through —
         ssh will produce its own resolution error. Failing closed here
         would block any typo'd hostname unnecessarily."""
-        self._write_config({
-            "restrict_hosts": False,
-            "denied_hosts": ["192.168.0.0/16"],
-        })
-        with unittest.mock.patch.object(server, "_resolve_host_ips",
-                                        return_value=[]):
-            self.assertTrue(
-                server.is_host_allowed("nonexistent.example", 22, "u"))
+        self._write_config(
+            {
+                "restrict_hosts": False,
+                "denied_hosts": ["192.168.0.0/16"],
+            }
+        )
+        with unittest.mock.patch.object(server, "_resolve_host_ips", return_value=[]):
+            self.assertTrue(server.is_host_allowed("nonexistent.example", 22, "u"))
 
     def test_ipv6_cidr_blocked(self):
-        self._write_config({
-            "restrict_hosts": False,
-            "denied_hosts": ["fe80::/10"],
-        })
+        self._write_config(
+            {
+                "restrict_hosts": False,
+                "denied_hosts": ["fe80::/10"],
+            }
+        )
         with self._patched_resolve("fe80::1"):
             self.assertFalse(server.is_host_allowed("link-local.example", 22, "u"))
 
     def test_mixed_hostname_and_cidr(self):
-        self._write_config({
-            "restrict_hosts": False,
-            "denied_hosts": [
-                "blocked-name.example",
-                "10.0.0.0/8",
-                "172.16.0.0/12",
-                "192.168.0.0/16",
-                "127.0.0.0/8",
-                "169.254.0.0/16",
-            ],
-        })
+        self._write_config(
+            {
+                "restrict_hosts": False,
+                "denied_hosts": [
+                    "blocked-name.example",
+                    "10.0.0.0/8",
+                    "172.16.0.0/12",
+                    "192.168.0.0/16",
+                    "127.0.0.0/8",
+                    "169.254.0.0/16",
+                ],
+            }
+        )
         with self._patched_resolve("10.0.0.5"):
             self.assertFalse(server.is_host_allowed("any-rfc1918.example", 22, "u"))
         with self._patched_resolve("8.8.8.8"):
@@ -494,10 +513,12 @@ class TestDeniedHosts(unittest.TestCase):
     def test_restrict_hosts_takes_precedence(self):
         """When restrict_hosts is on, the deny-list never even runs —
         all manual connects are rejected by the prior gate."""
-        self._write_config({
-            "restrict_hosts": True,
-            "denied_hosts": ["evil.example"],
-        })
+        self._write_config(
+            {
+                "restrict_hosts": True,
+                "denied_hosts": ["evil.example"],
+            }
+        )
         # Even a non-blocked host is rejected because of restrict_hosts.
         with self._patched_resolve("8.8.8.8"):
             self.assertFalse(server.is_host_allowed("ok.example", 22, "u"))
@@ -514,10 +535,12 @@ class TestDeniedHosts(unittest.TestCase):
         We patch `_resolve_host_ips` to a benign IP so that if the
         hostname-exact-match step misses (the regression we guard
         against), the resolution path doesn't accidentally rescue us."""
-        self._write_config({
-            "restrict_hosts": False,
-            "denied_hosts": ["localhost"],
-        })
+        self._write_config(
+            {
+                "restrict_hosts": False,
+                "denied_hosts": ["localhost"],
+            }
+        )
         with self._patched_resolve("8.8.8.8"):
             self.assertFalse(server.is_host_allowed("[localhost]", 22, "u"))
 
@@ -526,10 +549,12 @@ class TestDeniedHosts(unittest.TestCase):
         `::1/128` (or `127.0.0.0/8` for the IPv4-mapped form) is in
         denied_hosts. Pre-fix, `getaddrinfo("[::1]")` raised gaierror
         and the request fell open."""
-        self._write_config({
-            "restrict_hosts": False,
-            "denied_hosts": ["::1/128"],
-        })
+        self._write_config(
+            {
+                "restrict_hosts": False,
+                "denied_hosts": ["::1/128"],
+            }
+        )
 
         def fake_gai(host, *args, **kwargs):
             # Mirror real getaddrinfo: "[::1]" raises, "::1" resolves.
@@ -537,23 +562,22 @@ class TestDeniedHosts(unittest.TestCase):
                 raise server.socket.gaierror
             return [(None, None, None, None, ("::1", 0, 0, 0))]
 
-        with unittest.mock.patch.object(server.socket, "getaddrinfo",
-                                        side_effect=fake_gai):
+        with unittest.mock.patch.object(server.socket, "getaddrinfo", side_effect=fake_gai):
             self.assertFalse(server.is_host_allowed("[::1]", 22, "u"))
 
     def test_ipv4_mapped_ipv6_blocked_by_ipv4_cidr(self):
         """End-to-end regression: target `::ffff:10.5.6.7` must be
         denied when `10.0.0.0/8` is in denied_hosts (RFC 4291 §2.5.5.2:
         the lower 32 bits ARE the IPv4 address)."""
-        self._write_config({
-            "restrict_hosts": False,
-            "denied_hosts": ["10.0.0.0/8"],
-        })
+        self._write_config(
+            {
+                "restrict_hosts": False,
+                "denied_hosts": ["10.0.0.0/8"],
+            }
+        )
         infos = [(None, None, None, None, ("::ffff:10.5.6.7", 0, 0, 0))]
-        with unittest.mock.patch.object(server.socket, "getaddrinfo",
-                                        return_value=infos):
-            self.assertFalse(
-                server.is_host_allowed("looks-public.example", 22, "u"))
+        with unittest.mock.patch.object(server.socket, "getaddrinfo", return_value=infos):
+            self.assertFalse(server.is_host_allowed("looks-public.example", 22, "u"))
 
 
 class TestConnectionKinds(unittest.TestCase):
@@ -566,6 +590,7 @@ class TestConnectionKinds(unittest.TestCase):
 
     def tearDown(self):
         import shutil
+
         shutil.rmtree(self.tmpdir)
         os.environ.pop("WEBSH_CONFIG", None)
 
@@ -578,28 +603,28 @@ class TestConnectionKinds(unittest.TestCase):
         server._config_mtime = 0
 
     def test_ready_when_password(self):
-        self._write({"connections": [
-            {"name": "r", "host": "h", "username": "u", "password": "p"}
-        ]})
+        self._write({"connections": [{"name": "r", "host": "h", "username": "u", "password": "p"}]})
         self.assertEqual(server.load_config()["connections"][0]["kind"], "ready")
 
     def test_ready_when_key(self):
-        self._write({"connections": [
-            {"name": "k", "host": "h", "username": "u", "key": "---KEY---"}
-        ]})
+        self._write(
+            {"connections": [{"name": "k", "host": "h", "username": "u", "key": "---KEY---"}]}
+        )
         self.assertEqual(server.load_config()["connections"][0]["kind"], "ready")
 
     def test_prompt_when_no_creds(self):
-        self._write({"connections": [
-            {"name": "p", "host": "h", "username": "u"}
-        ]})
+        self._write({"connections": [{"name": "p", "host": "h", "username": "u"}]})
         self.assertEqual(server.load_config()["connections"][0]["kind"], "prompt")
 
     def test_prompt_user_lists_parsed(self):
-        self._write({"connections": [
-            {"name": "p", "host": "h", "allowed_users": ["alice", "bob"]},
-            {"name": "p2", "host": "h2", "denied_users": ["root"]},
-        ]})
+        self._write(
+            {
+                "connections": [
+                    {"name": "p", "host": "h", "allowed_users": ["alice", "bob"]},
+                    {"name": "p2", "host": "h2", "denied_users": ["root"]},
+                ]
+            }
+        )
         cs = server.load_config()["connections"]
         self.assertEqual(cs[0]["allowed_users"], ["alice", "bob"])
         self.assertIsNone(cs[0]["denied_users"])
@@ -631,8 +656,7 @@ class TestCheckPromptUser(unittest.TestCase):
         self.assertTrue(ok)
 
     def test_whitelist_wins(self):
-        ok, _ = server.check_prompt_user(
-            self._entry(au=["alice"], du=["alice"]), "alice")
+        ok, _ = server.check_prompt_user(self._entry(au=["alice"], du=["alice"]), "alice")
         self.assertTrue(ok)
 
 
@@ -646,16 +670,22 @@ class TestConfigPublicKind(unittest.TestCase):
 
     def tearDown(self):
         import shutil
+
         shutil.rmtree(self.tmpdir)
         os.environ.pop("WEBSH_CONFIG", None)
 
     def test_kind_exposed_secrets_stripped(self):
         path = os.path.join(self.tmpdir, "websh.json")
         with open(path, "w") as f:
-            json.dump({"connections": [
-                {"name": "r", "host": "h", "username": "u", "password": "p"},
-                {"name": "p", "host": "h2", "allowed_users": ["a"]},
-            ]}, f)
+            json.dump(
+                {
+                    "connections": [
+                        {"name": "r", "host": "h", "username": "u", "password": "p"},
+                        {"name": "p", "host": "h2", "allowed_users": ["a"]},
+                    ]
+                },
+                f,
+            )
         os.environ["WEBSH_CONFIG"] = path
         server._config_cache = None
         server._config_mtime = 0
@@ -682,13 +712,21 @@ class TestHTTPApi(unittest.TestCase):
 
         path = os.path.join(cls.tmpdir, "websh.json")
         with open(path, "w") as f:
-            json.dump({
-                "restrict_hosts": True,
-                "connections": [
-                    {"name": "allowed", "host": "localhost", "port": 22,
-                     "username": "testuser", "password": "testpass"}
-                ]
-            }, f)
+            json.dump(
+                {
+                    "restrict_hosts": True,
+                    "connections": [
+                        {
+                            "name": "allowed",
+                            "host": "localhost",
+                            "port": 22,
+                            "username": "testuser",
+                            "password": "testpass",
+                        }
+                    ],
+                },
+                f,
+            )
         os.environ["WEBSH_CONFIG"] = path
         server._config_cache = None
         server._config_mtime = 0
@@ -704,33 +742,32 @@ class TestHTTPApi(unittest.TestCase):
         cls.httpd.server_close()
         os.environ.pop("WEBSH_CONFIG", None)
         import shutil
+
         shutil.rmtree(cls.tmpdir)
 
     def _get(self, path):
-        if sys.version_info >= (3, 0):
-            from urllib.request import urlopen
-            from urllib.error import HTTPError
-        url = "http://127.0.0.1:{0}{1}".format(self.port, path)
+        from urllib.request import urlopen
+
+        url = f"http://127.0.0.1:{self.port}{path}"
         try:
             resp = urlopen(url, timeout=5)
             return json.loads(resp.read().decode("utf-8")), resp.getcode()
         except Exception as e:
-            if hasattr(e, 'read'):
+            if hasattr(e, "read"):
                 return json.loads(e.read().decode("utf-8")), e.code
             raise
 
     def _post(self, path, body):
-        if sys.version_info >= (3, 0):
-            from urllib.request import urlopen, Request
-        url = "http://127.0.0.1:{0}{1}".format(self.port, path)
+        from urllib.request import Request, urlopen
+
+        url = f"http://127.0.0.1:{self.port}{path}"
         data = json.dumps(body).encode("utf-8")
-        req = Request(url, data=data,
-                      headers={"Content-Type": "application/json"})
+        req = Request(url, data=data, headers={"Content-Type": "application/json"})
         try:
             resp = urlopen(req, timeout=5)
             return json.loads(resp.read().decode("utf-8")), resp.getcode()
         except Exception as e:
-            if hasattr(e, 'read'):
+            if hasattr(e, "read"):
                 return json.loads(e.read().decode("utf-8")), e.code
             raise
 
@@ -753,41 +790,48 @@ class TestHTTPApi(unittest.TestCase):
         self.assertNotIn("key", conn)
 
     def test_connect_restricted_host_rejected(self):
-        body, code = self._post("/api/connect", {
-            "host": "evil.com", "port": 22, "username": "hacker",
-            "password": "x", "cols": 80, "rows": 24
-        })
+        body, code = self._post(
+            "/api/connect",
+            {
+                "host": "evil.com",
+                "port": 22,
+                "username": "hacker",
+                "password": "x",
+                "cols": 80,
+                "rows": 24,
+            },
+        )
         self.assertEqual(code, 403)
         self.assertIn("not allowed", body["error"])
 
     def test_connect_by_name_not_found(self):
-        body, code = self._post("/api/connect", {
-            "connection": "nonexistent", "cols": 80, "rows": 24
-        })
+        body, code = self._post(
+            "/api/connect", {"connection": "nonexistent", "cols": 80, "rows": 24}
+        )
         self.assertEqual(code, 404)
         self.assertIn("not found", body["error"])
 
     def test_connect_missing_fields(self):
-        body, code = self._post("/api/connect", {
-            "host": "", "username": "", "cols": 80, "rows": 24
-        })
+        body, code = self._post(
+            "/api/connect", {"host": "", "username": "", "cols": 80, "rows": 24}
+        )
         self.assertEqual(code, 400)
 
     def test_connect_host_flag_injection(self):
         """Host starting with dash must be rejected."""
-        body, code = self._post("/api/connect", {
-            "host": "-o ProxyCommand=evil", "username": "user",
-            "cols": 80, "rows": 24
-        })
+        body, code = self._post(
+            "/api/connect",
+            {"host": "-o ProxyCommand=evil", "username": "user", "cols": 80, "rows": 24},
+        )
         self.assertEqual(code, 400)
         self.assertIn("invalid", body["error"])
 
     def test_connect_username_flag_injection(self):
         """Username starting with dash must be rejected."""
-        body, code = self._post("/api/connect", {
-            "host": "example.com", "username": "-o Something",
-            "cols": 80, "rows": 24
-        })
+        body, code = self._post(
+            "/api/connect",
+            {"host": "example.com", "username": "-o Something", "cols": 80, "rows": 24},
+        )
         self.assertEqual(code, 400)
         self.assertIn("invalid", body["error"])
 
@@ -807,8 +851,7 @@ class TestHTTPApi(unittest.TestCase):
     def test_stream_unknown_session(self):
         # Well-formed UUID but no such session: SSE handler 404s as JSON
         # (same shape as /api/output) before opening the event stream.
-        body, code = self._get(
-            "/api/stream?session_id=12345678-1234-1234-1234-123456789abc")
+        body, code = self._get("/api/stream?session_id=12345678-1234-1234-1234-123456789abc")
         self.assertEqual(code, 404)
         self.assertIn("error", body)
 
@@ -822,6 +865,7 @@ class TestHTTPApi(unittest.TestCase):
         Verify SSE headers, the initial ': ok' comment, the encoded
         'data' event, and the closing 'end' event, in that order."""
         import http.client
+
         sid = str(uuid.uuid4())
 
         class FakeSession(_FakeNotifyMixin):
@@ -829,6 +873,7 @@ class TestHTTPApi(unittest.TestCase):
                 self.alive = True
                 self.auth_failed = False
                 self._chunks = [b"hello\r\n"]
+
             def read(self):
                 if self._chunks:
                     return self._chunks.pop(0)
@@ -838,13 +883,11 @@ class TestHTTPApi(unittest.TestCase):
         with server.sessions_lock:
             server.sessions[sid] = FakeSession()
         try:
-            conn = http.client.HTTPConnection("127.0.0.1", self.port,
-                                              timeout=5)
+            conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
             conn.request("GET", "/api/stream?session_id=" + sid)
             resp = conn.getresponse()
             self.assertEqual(resp.status, 200)
-            self.assertEqual(resp.getheader("Content-Type"),
-                             "text/event-stream")
+            self.assertEqual(resp.getheader("Content-Type"), "text/event-stream")
             self.assertEqual(resp.getheader("X-Accel-Buffering"), "no")
             # Read until we see both events. The session emits one chunk
             # then read() returns b"" + alive=False, which the handler
@@ -866,19 +909,18 @@ class TestHTTPApi(unittest.TestCase):
             # that have no PTY output yet). Skip past it to find the
             # frame carrying our actual chunk.
             data_payloads = [
-                json.loads(line[len("data: "):])
+                json.loads(line[len("data: ") :])
                 for line in text.splitlines()
                 if line.startswith("data: ") and '"data"' in line
             ]
-            self.assertGreaterEqual(len(data_payloads), 2,
-                "expected primer + chunk, got: " + repr(data_payloads))
-            self.assertEqual(data_payloads[0]["data"], "",
-                "first data event must be the empty primer")
-            chunk_payload = next(
-                p for p in data_payloads if p["data"] != ""
+            self.assertGreaterEqual(
+                len(data_payloads), 2, "expected primer + chunk, got: " + repr(data_payloads)
             )
-            self.assertEqual(base64.b64decode(chunk_payload["data"]),
-                             b"hello\r\n")
+            self.assertEqual(
+                data_payloads[0]["data"], "", "first data event must be the empty primer"
+            )
+            chunk_payload = next(p for p in data_payloads if p["data"] != "")
+            self.assertEqual(base64.b64decode(chunk_payload["data"]), b"hello\r\n")
             self.assertFalse(chunk_payload["auth_failed"])
         finally:
             with server.sessions_lock:
@@ -890,6 +932,7 @@ class TestHTTPApi(unittest.TestCase):
         first-message buffer-detection timer disarms instead of falling
         back to long-poll on an otherwise healthy SSE channel."""
         import http.client
+
         sid = str(uuid.uuid4())
 
         class IdleSession(_FakeNotifyMixin):
@@ -897,6 +940,7 @@ class TestHTTPApi(unittest.TestCase):
                 self.alive = True
                 self.auth_failed = False
                 self._calls = 0
+
             def read(self):
                 # First few read()s return nothing; then we mark dead so
                 # the handler exits cleanly without ever emitting a
@@ -909,8 +953,7 @@ class TestHTTPApi(unittest.TestCase):
         with server.sessions_lock:
             server.sessions[sid] = IdleSession()
         try:
-            conn = http.client.HTTPConnection("127.0.0.1", self.port,
-                                              timeout=5)
+            conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
             conn.request("GET", "/api/stream?session_id=" + sid)
             resp = conn.getresponse()
             buf = b""
@@ -924,13 +967,15 @@ class TestHTTPApi(unittest.TestCase):
             text = buf.decode("utf-8")
             # The primer is an 'event: data' carrying empty data — that's
             # what disarms the client's timer on a quiet channel.
-            self.assertIn("event: data", text,
-                "primer 'event: data' must be sent even when idle")
-            primer = json.loads(next(
-                line[len("data: "):] for line in text.splitlines()
-                if line.startswith("data: ") and '"data"' in line))
-            self.assertEqual(primer["data"], "",
-                "primer carries empty data")
+            self.assertIn("event: data", text, "primer 'event: data' must be sent even when idle")
+            primer = json.loads(
+                next(
+                    line[len("data: ") :]
+                    for line in text.splitlines()
+                    if line.startswith("data: ") and '"data"' in line
+                )
+            )
+            self.assertEqual(primer["data"], "", "primer carries empty data")
             self.assertTrue(primer["alive"])
         finally:
             with server.sessions_lock:
@@ -943,6 +988,7 @@ class TestHTTPApi(unittest.TestCase):
         import http.client
         import socket as _socket
         import threading as _threading
+
         sid = str(uuid.uuid4())
 
         # Long-running session: read() blocks on a flag we control so
@@ -955,6 +1001,7 @@ class TestHTTPApi(unittest.TestCase):
             def __init__(self):
                 self.alive = True
                 self.auth_failed = False
+
             def read(self):
                 if not gate.is_set():
                     gate.wait(timeout=5)
@@ -967,10 +1014,11 @@ class TestHTTPApi(unittest.TestCase):
             # Open the first stream via a raw socket so we can keep it
             # alive (no early close) without the http.client lifecycle
             # closing the connection on us when we read.
-            s1 = _socket.create_connection(("127.0.0.1", self.port),
-                                           timeout=5)
-            req = ("GET /api/stream?session_id=" + sid + " HTTP/1.1\r\n"
-                   "Host: 127.0.0.1\r\nConnection: keep-alive\r\n\r\n")
+            s1 = _socket.create_connection(("127.0.0.1", self.port), timeout=5)
+            req = (
+                "GET /api/stream?session_id=" + sid + " HTTP/1.1\r\n"
+                "Host: 127.0.0.1\r\nConnection: keep-alive\r\n\r\n"
+            )
             s1.sendall(req.encode("ascii"))
             buf = b""
             s1.settimeout(0.3)
@@ -983,18 +1031,18 @@ class TestHTTPApi(unittest.TestCase):
                     buf += chunk
                 except _socket.timeout:
                     pass
-            self.assertIn(b"HTTP/1.0 200", buf,
-                "first stream must respond 200; got: " + repr(buf[:80]))
+            self.assertIn(
+                b"HTTP/1.0 200", buf, "first stream must respond 200; got: " + repr(buf[:80])
+            )
             # First handler is now parked in read()/wait; _stream_active=True.
 
             # Second stream: should be rejected immediately with 409.
-            c2 = http.client.HTTPConnection("127.0.0.1", self.port,
-                                            timeout=3)
+            c2 = http.client.HTTPConnection("127.0.0.1", self.port, timeout=3)
             c2.request("GET", "/api/stream?session_id=" + sid)
             r2 = c2.getresponse()
-            self.assertEqual(r2.status, 409,
-                "second concurrent /api/stream must be 409, got "
-                + str(r2.status))
+            self.assertEqual(
+                r2.status, 409, "second concurrent /api/stream must be 409, got " + str(r2.status)
+            )
             body = json.loads(r2.read().decode("utf-8"))
             self.assertIn("stream already active", body.get("error", ""))
             c2.close()
@@ -1023,12 +1071,10 @@ class TestHTTPApi(unittest.TestCase):
             with server.sessions_lock:
                 server.sessions[sid] = Sess()
             gate.set()
-            c3 = http.client.HTTPConnection("127.0.0.1", self.port,
-                                            timeout=5)
+            c3 = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
             c3.request("GET", "/api/stream?session_id=" + sid)
             r3 = c3.getresponse()
-            self.assertEqual(r3.status, 200,
-                "fresh stream after slot release must be 200")
+            self.assertEqual(r3.status, 200, "fresh stream after slot release must be 200")
             r3.read()
             c3.close()
         finally:
@@ -1044,6 +1090,7 @@ class TestHTTPApi(unittest.TestCase):
         pushes the bytes back via session.unread(). Either way the next
         consumer (e.g. long-poll fallback) can still pick them up."""
         import socket as _socket
+
         sid = str(uuid.uuid4())
 
         # Real-ish session: holds bytes in output_buf under buf_lock and
@@ -1055,16 +1102,19 @@ class TestHTTPApi(unittest.TestCase):
                 self.buf_lock = __import__("threading").Lock()
                 self.output_buf = b""
                 self.last_activity = 0
+
             def read(self):
                 with self.buf_lock:
                     d = self.output_buf
                     self.output_buf = b""
                 return d
+
             def unread(self, data):
                 if not data:
                     return
                 with self.buf_lock:
                     self.output_buf = data + self.output_buf
+
             def feed(self, b):
                 with self.buf_lock:
                     self.output_buf += b
@@ -1077,10 +1127,11 @@ class TestHTTPApi(unittest.TestCase):
             # blocking on http.client buffering. We just need to confirm
             # the handler reached its main loop (the ': ok' priming
             # comment was sent).
-            s = _socket.create_connection(("127.0.0.1", self.port),
-                                          timeout=5)
-            req = ("GET /api/stream?session_id=" + sid + " HTTP/1.1\r\n"
-                   "Host: 127.0.0.1\r\nConnection: close\r\n\r\n")
+            s = _socket.create_connection(("127.0.0.1", self.port), timeout=5)
+            req = (
+                "GET /api/stream?session_id=" + sid + " HTTP/1.1\r\n"
+                "Host: 127.0.0.1\r\nConnection: close\r\n\r\n"
+            )
             s.sendall(req.encode("ascii"))
             buf = b""
             deadline = time.time() + 2
@@ -1093,8 +1144,7 @@ class TestHTTPApi(unittest.TestCase):
                     buf += chunk
                 except _socket.timeout:
                     pass
-            self.assertIn(b": ok", buf,
-                "handler did not reach its main loop")
+            self.assertIn(b": ok", buf, "handler did not reach its main loop")
 
             # Plant bytes, then tear down the client. The handler may
             # either (a) peek FIN first and leave the buffer untouched,
@@ -1116,9 +1166,11 @@ class TestHTTPApi(unittest.TestCase):
                         recovered = True
                         break
                 time.sleep(0.05)
-            self.assertTrue(recovered,
+            self.assertTrue(
+                recovered,
                 "bytes drained by SSE handler were lost when client "
-                "disconnected; peek/unread did not preserve them")
+                "disconnected; peek/unread did not preserve them",
+            )
         finally:
             with server.sessions_lock:
                 server.sessions.pop(sid, None)
@@ -1129,35 +1181,36 @@ class TestHTTPApi(unittest.TestCase):
         lets _stream and /api/output bail before draining the session
         into a dead socket."""
         import socket as _socket
+
         a, b = _socket.socketpair()
         try:
             h = server.Handler.__new__(server.Handler)
             h.connection = a
-            self.assertFalse(h._client_gone(),
-                             "fresh idle socket reported as gone")
+            self.assertFalse(h._client_gone(), "fresh idle socket reported as gone")
             b.shutdown(_socket.SHUT_WR)
             # Tiny sleep to let the FIN propagate through the local
             # socketpair; on Linux this is essentially instant.
             time.sleep(0.05)
-            self.assertTrue(h._client_gone(),
-                            "FIN from peer not detected by peek")
+            self.assertTrue(h._client_gone(), "FIN from peer not detected by peek")
         finally:
-            a.close(); b.close()
+            a.close()
+            b.close()
 
     def test_client_gone_false_with_pending_data(self):
         """Peer wrote bytes but didn't close — peek returns those bytes,
         not EOF, so _client_gone() must say False."""
         import socket as _socket
+
         a, b = _socket.socketpair()
         try:
             h = server.Handler.__new__(server.Handler)
             h.connection = a
             b.send(b"hello")
             time.sleep(0.05)
-            self.assertFalse(h._client_gone(),
-                             "pending data should not be confused with FIN")
+            self.assertFalse(h._client_gone(), "pending data should not be confused with FIN")
         finally:
-            a.close(); b.close()
+            a.close()
+            b.close()
 
     def test_session_unread_prepends(self):
         """Session.unread() must push bytes back to the FRONT of the
@@ -1192,17 +1245,15 @@ class TestHTTPApi(unittest.TestCase):
         self.assertEqual(s.output_buf, b"y" * server.OUTPUT_BUF_KEEP)
 
     def test_resize_missing_session(self):
-        body, code = self._post("/api/resize", {
-            "session_id": "fake", "cols": 80, "rows": 24
-        })
+        body, code = self._post("/api/resize", {"session_id": "fake", "cols": 80, "rows": 24})
         self.assertEqual(code, 404)
 
     def test_input_invalid_json(self):
         """Malformed request body."""
-        from urllib.request import urlopen, Request
-        url = "http://127.0.0.1:{}/api/input".format(self.port)
-        req = Request(url, data=b"not json",
-                      headers={"Content-Type": "application/json"})
+        from urllib.request import Request, urlopen
+
+        url = f"http://127.0.0.1:{self.port}/api/input"
+        req = Request(url, data=b"not json", headers={"Content-Type": "application/json"})
         try:
             resp = urlopen(req, timeout=5)
             body = json.loads(resp.read().decode("utf-8"))
@@ -1214,16 +1265,16 @@ class TestHTTPApi(unittest.TestCase):
         self.assertIn("invalid json", body["error"])
 
     def test_connect_invalid_json(self):
-        from urllib.request import urlopen, Request
-        url = "http://127.0.0.1:{}/api/connect".format(self.port)
-        req = Request(url, data=b"{bad",
-                      headers={"Content-Type": "application/json"})
+        from urllib.request import Request, urlopen
+
+        url = f"http://127.0.0.1:{self.port}/api/connect"
+        req = Request(url, data=b"{bad", headers={"Content-Type": "application/json"})
         try:
             resp = urlopen(req, timeout=5)
-            body = json.loads(resp.read().decode("utf-8"))
+            resp.read()
             code = resp.getcode()
         except Exception as e:
-            body = json.loads(e.read().decode("utf-8"))
+            e.read()
             code = e.code
         self.assertEqual(code, 400)
 
@@ -1240,17 +1291,22 @@ class TestPromptConnectHTTP(unittest.TestCase):
         cls.tmpdir = tempfile.mkdtemp()
         path = os.path.join(cls.tmpdir, "websh.json")
         with open(path, "w") as f:
-            json.dump({
-                "connections": [
-                    {"name": "free", "host": "free.example.com"},
-                    {"name": "wl", "host": "wl.example.com",
-                     "allowed_users": ["alice", "bob"]},
-                    {"name": "bl", "host": "bl.example.com",
-                     "denied_users": ["root"]},
-                    {"name": "fixed", "host": "fx.example.com",
-                     "username": "ops", "allowed_users": ["neverchecked"]},
-                ]
-            }, f)
+            json.dump(
+                {
+                    "connections": [
+                        {"name": "free", "host": "free.example.com"},
+                        {"name": "wl", "host": "wl.example.com", "allowed_users": ["alice", "bob"]},
+                        {"name": "bl", "host": "bl.example.com", "denied_users": ["root"]},
+                        {
+                            "name": "fixed",
+                            "host": "fx.example.com",
+                            "username": "ops",
+                            "allowed_users": ["neverchecked"],
+                        },
+                    ]
+                },
+                f,
+            )
         os.environ["WEBSH_CONFIG"] = path
         server._config_cache = None
         server._config_mtime = 0
@@ -1266,17 +1322,18 @@ class TestPromptConnectHTTP(unittest.TestCase):
         cls.httpd.server_close()
         os.environ.pop("WEBSH_CONFIG", None)
         import shutil
+
         shutil.rmtree(cls.tmpdir)
 
     def setUp(self):
         server._rate_limits.clear()
 
     def _post(self, path, body):
-        from urllib.request import urlopen, Request
-        url = "http://127.0.0.1:{}{}".format(self.port, path)
+        from urllib.request import Request, urlopen
+
+        url = f"http://127.0.0.1:{self.port}{path}"
         data = json.dumps(body).encode("utf-8")
-        req = Request(url, data=data,
-                      headers={"Content-Type": "application/json"})
+        req = Request(url, data=data, headers={"Content-Type": "application/json"})
         try:
             resp = urlopen(req, timeout=5)
             return json.loads(resp.read().decode("utf-8")), resp.getcode()
@@ -1285,7 +1342,8 @@ class TestPromptConnectHTTP(unittest.TestCase):
 
     def _get(self, path):
         from urllib.request import urlopen
-        url = "http://127.0.0.1:{}{}".format(self.port, path)
+
+        url = f"http://127.0.0.1:{self.port}{path}"
         try:
             resp = urlopen(url, timeout=5)
             return json.loads(resp.read().decode("utf-8")), resp.getcode()
@@ -1302,75 +1360,94 @@ class TestPromptConnectHTTP(unittest.TestCase):
         self.assertEqual(fixed["username"], "ops")
 
     def test_prompt_requires_username(self):
-        body, code = self._post("/api/connect", {
-            "connection": "free", "password": "x", "cols": 80, "rows": 24
-        })
+        body, code = self._post(
+            "/api/connect", {"connection": "free", "password": "x", "cols": 80, "rows": 24}
+        )
         self.assertEqual(code, 400)
         self.assertIn("username", body["error"])
 
     def test_prompt_requires_password_or_key(self):
-        body, code = self._post("/api/connect", {
-            "connection": "free", "username": "alice",
-            "cols": 80, "rows": 24
-        })
+        body, code = self._post(
+            "/api/connect", {"connection": "free", "username": "alice", "cols": 80, "rows": 24}
+        )
         self.assertEqual(code, 400)
         self.assertIn("password", body["error"])
 
     def test_whitelist_allows_listed_user(self):
-        body, code = self._post("/api/connect", {
-            "connection": "wl", "username": "alice", "password": "x",
-            "cols": 80, "rows": 24
-        })
+        body, code = self._post(
+            "/api/connect",
+            {"connection": "wl", "username": "alice", "password": "x", "cols": 80, "rows": 24},
+        )
         # Not 403 — the allowlist is satisfied (SSH itself may fail later).
         self.assertNotEqual(code, 403)
 
     def test_whitelist_rejects_other_user(self):
-        body, code = self._post("/api/connect", {
-            "connection": "wl", "username": "eve", "password": "x",
-            "cols": 80, "rows": 24
-        })
+        body, code = self._post(
+            "/api/connect",
+            {"connection": "wl", "username": "eve", "password": "x", "cols": 80, "rows": 24},
+        )
         self.assertEqual(code, 403)
         self.assertIn("allowed list", body["error"])
 
     def test_blacklist_rejects_listed_user(self):
-        body, code = self._post("/api/connect", {
-            "connection": "bl", "username": "root", "password": "x",
-            "cols": 80, "rows": 24
-        })
+        body, code = self._post(
+            "/api/connect",
+            {"connection": "bl", "username": "root", "password": "x", "cols": 80, "rows": 24},
+        )
         self.assertEqual(code, 403)
 
     def test_blacklist_allows_other_user(self):
-        body, code = self._post("/api/connect", {
-            "connection": "bl", "username": "alice", "password": "x",
-            "cols": 80, "rows": 24
-        })
+        body, code = self._post(
+            "/api/connect",
+            {"connection": "bl", "username": "alice", "password": "x", "cols": 80, "rows": 24},
+        )
         self.assertNotEqual(code, 403)
 
     def test_fixed_username_ignores_user_lists(self):
         """When entry has a fixed username, allowed_users is not consulted."""
-        body, code = self._post("/api/connect", {
-            "connection": "fixed", "username": "attacker",
-            "password": "x", "cols": 80, "rows": 24
-        })
+        body, code = self._post(
+            "/api/connect",
+            {
+                "connection": "fixed",
+                "username": "attacker",
+                "password": "x",
+                "cols": 80,
+                "rows": 24,
+            },
+        )
         # Connect proceeds with the config's fixed username "ops" —
         # no 403 even though body's "attacker" isn't in allowed_users.
         self.assertNotEqual(code, 403)
 
     def test_manual_free_form_is_unrestricted_when_no_restrict_hosts(self):
         """Free-form manual connects are NOT constrained by Prompt entries."""
-        body, code = self._post("/api/connect", {
-            "host": "anything.example.com", "port": 22,
-            "username": "anyone", "password": "x", "cols": 80, "rows": 24
-        })
+        body, code = self._post(
+            "/api/connect",
+            {
+                "host": "anything.example.com",
+                "port": 22,
+                "username": "anyone",
+                "password": "x",
+                "cols": 80,
+                "rows": 24,
+            },
+        )
         # No 403 — server accepts free-form manual connects here.
         self.assertNotEqual(code, 403)
 
     def test_background_session_same_enforcement(self):
         """File transfer uses background:true on the same path."""
-        body, code = self._post("/api/connect", {
-            "connection": "wl", "username": "eve", "password": "x",
-            "cols": 80, "rows": 24, "background": True
-        })
+        body, code = self._post(
+            "/api/connect",
+            {
+                "connection": "wl",
+                "username": "eve",
+                "password": "x",
+                "cols": 80,
+                "rows": 24,
+                "background": True,
+            },
+        )
         self.assertEqual(code, 403)
 
 
@@ -1383,7 +1460,7 @@ class TestClientIp(unittest.TestCase):
     comparison key for `client_ip`).
     """
 
-    class _FakeHeaders(object):
+    class _FakeHeaders:
         """Minimal stand-in for http.client.HTTPMessage. _client_ip only
         calls `.get(name, default)`; we do not need the rest."""
 
@@ -1413,26 +1490,22 @@ class TestClientIp(unittest.TestCase):
         self.assertEqual(h._client_ip(), "127.0.0.1")
 
     def test_untrusted_peer_ignores_xff(self):
-        h = self._make_handler("8.8.8.8",
-                               {"X-Forwarded-For": "1.2.3.4"})
+        h = self._make_handler("8.8.8.8", {"X-Forwarded-For": "1.2.3.4"})
         self.assertEqual(h._client_ip(), "8.8.8.8")
 
     def test_trusted_peer_uses_first_xff_token(self):
-        h = self._make_handler("127.0.0.1",
-                               {"X-Forwarded-For": "1.2.3.4, 5.6.7.8"})
+        h = self._make_handler("127.0.0.1", {"X-Forwarded-For": "1.2.3.4, 5.6.7.8"})
         self.assertEqual(h._client_ip(), "1.2.3.4")
 
     def test_trusted_peer_ipv6_token_is_accepted(self):
-        h = self._make_handler("127.0.0.1",
-                               {"X-Forwarded-For": "2001:db8::1"})
+        h = self._make_handler("127.0.0.1", {"X-Forwarded-For": "2001:db8::1"})
         self.assertEqual(h._client_ip(), "2001:db8::1")
 
     def test_garbage_first_xff_token_falls_back_to_peer(self):
         # The crucial regression: pre-fix, "garbage" would be the
         # returned IP and end up in the rate-limit dict and as
         # SSHSession.client_ip.
-        h = self._make_handler("127.0.0.1",
-                               {"X-Forwarded-For": "garbage,1.2.3.4"})
+        h = self._make_handler("127.0.0.1", {"X-Forwarded-For": "garbage,1.2.3.4"})
         self.assertEqual(h._client_ip(), "127.0.0.1")
         # Sanity: the *peer* never silently picks up the garbage as a
         # substring or prefix.
@@ -1443,32 +1516,27 @@ class TestClientIp(unittest.TestCase):
         # registry key. 1 KiB of binary garbage is well past anything
         # ipaddress.ip_address would accept.
         blob = "A" * 1024
-        h = self._make_handler("127.0.0.1",
-                               {"X-Forwarded-For": blob + ",1.2.3.4"})
+        h = self._make_handler("127.0.0.1", {"X-Forwarded-For": blob + ",1.2.3.4"})
         self.assertEqual(h._client_ip(), "127.0.0.1")
 
     def test_empty_first_token_falls_back_to_peer(self):
         # ", 1.2.3.4" — first token is the empty string. Validation is
         # gated on truthiness so we still hit the peer fallback.
-        h = self._make_handler("127.0.0.1",
-                               {"X-Forwarded-For": ", 1.2.3.4"})
+        h = self._make_handler("127.0.0.1", {"X-Forwarded-For": ", 1.2.3.4"})
         self.assertEqual(h._client_ip(), "127.0.0.1")
 
     def test_whitespace_only_token_falls_back_to_peer(self):
-        h = self._make_handler("127.0.0.1",
-                               {"X-Forwarded-For": "   ,1.2.3.4"})
+        h = self._make_handler("127.0.0.1", {"X-Forwarded-For": "   ,1.2.3.4"})
         self.assertEqual(h._client_ip(), "127.0.0.1")
 
     def test_token_is_stripped_before_validation(self):
-        h = self._make_handler("127.0.0.1",
-                               {"X-Forwarded-For": "  1.2.3.4  ,5.6.7.8"})
+        h = self._make_handler("127.0.0.1", {"X-Forwarded-For": "  1.2.3.4  ,5.6.7.8"})
         self.assertEqual(h._client_ip(), "1.2.3.4")
 
     def test_invalid_ip_with_extra_chars_falls_back(self):
         # "1.2.3.4abc" is not a valid IP literal even though it starts
         # with a valid IP — strict ip_address() parsing.
-        h = self._make_handler("127.0.0.1",
-                               {"X-Forwarded-For": "1.2.3.4abc"})
+        h = self._make_handler("127.0.0.1", {"X-Forwarded-For": "1.2.3.4abc"})
         self.assertEqual(h._client_ip(), "127.0.0.1")
 
 
@@ -1524,8 +1592,7 @@ class TestScanPatternDetection(unittest.TestCase):
         matter what an IP does. Default config must NOT ban anyone."""
         server.SCAN_PATTERN_THRESHOLD = 0
         for i in range(100):
-            self.assertFalse(server._record_deny_for_scan(
-                "1.2.3.4", "host{}.example".format(i)))
+            self.assertFalse(server._record_deny_for_scan("1.2.3.4", f"host{i}.example"))
 
     # ── positive detection ──
 
@@ -1547,16 +1614,14 @@ class TestScanPatternDetection(unittest.TestCase):
         not a scan — no broad probing. Threshold counts DISTINCT hosts."""
         server.SCAN_PATTERN_THRESHOLD = 3
         for _ in range(20):
-            self.assertFalse(server._record_deny_for_scan(
-                "1.2.3.4", "stuck.example"))
+            self.assertFalse(server._record_deny_for_scan("1.2.3.4", "stuck.example"))
 
     def test_other_ips_independent(self):
         server.SCAN_PATTERN_THRESHOLD = 2
         for h in ("a", "b", "c"):
             server._record_deny_for_scan("attacker", h)
         # Innocent IP not affected
-        self.assertFalse(server._record_deny_for_scan(
-            "innocent.10.0.0.5", "real.example"))
+        self.assertFalse(server._record_deny_for_scan("innocent.10.0.0.5", "real.example"))
 
     # ── safety: success forgives ──
 
@@ -1571,8 +1636,7 @@ class TestScanPatternDetection(unittest.TestCase):
         # Then they successfully connect to a real server
         server._forgive_scan_for_ip("power-user")
         # Their state is gone; one more deny doesn't trigger
-        self.assertFalse(server._record_deny_for_scan(
-            "power-user", "another-typo"))
+        self.assertFalse(server._record_deny_for_scan("power-user", "another-typo"))
         # Another distinct host: still under threshold (count=2)
         self.assertFalse(server._record_deny_for_scan("power-user", "d"))
         # Third distinct host since the forgive: hits threshold (>=3)
@@ -1593,8 +1657,7 @@ class TestScanPatternDetection(unittest.TestCase):
         # Fast-forward past the window: the next probe is the first
         # event inside the (new) window — count drops to 1 — no fire.
         with unittest.mock.patch("server.time.time", return_value=1100.0):
-            self.assertFalse(server._record_deny_for_scan(
-                "slow-scanner", "d"))
+            self.assertFalse(server._record_deny_for_scan("slow-scanner", "d"))
 
     # ── safety: realistic devops user does NOT trigger ──
 
@@ -1607,11 +1670,8 @@ class TestScanPatternDetection(unittest.TestCase):
             server._forgive_scan_for_ip("devops")
             # And imagine they had a typo somewhere
             if i % 7 == 3:
-                triggered = server._record_deny_for_scan(
-                    "devops", "10.0.0.{}".format(i))
-                self.assertFalse(
-                    triggered,
-                    "devops user must not trigger after iter {}".format(i))
+                triggered = server._record_deny_for_scan("devops", f"10.0.0.{i}")
+                self.assertFalse(triggered, f"devops user must not trigger after iter {i}")
 
     def test_empty_ip_returns_false(self):
         server.SCAN_PATTERN_THRESHOLD = 1
@@ -1643,9 +1703,15 @@ class TestScanPatternDetection(unittest.TestCase):
         # 10 case variants of the same host — all should normalise
         # to a single distinct entry, no fire.
         variants = [
-            "Host.Example", "HOST.EXAMPLE", "host.example",
-            "hOsT.ExAmPlE", "HOST.example", "host.EXAMPLE",
-            "Host.example", "host.Example", "HoSt.eXaMpLe",
+            "Host.Example",
+            "HOST.EXAMPLE",
+            "host.example",
+            "hOsT.ExAmPlE",
+            "HOST.example",
+            "host.EXAMPLE",
+            "Host.example",
+            "host.Example",
+            "HoSt.eXaMpLe",
             "HOST.Example",
         ]
         for h in variants:
@@ -1770,12 +1836,26 @@ def _make_stub_session_cls(spawn_delay=0.0):
     the reason the placeholder swap exists).
     """
 
-    class _StubSession(object):
+    class _StubSession:
 
-        def __init__(self, session_id, host, port, username, password,
-                     cols, rows, key=None, ssh_options=None,
-                     is_background=False, persistent=False, slot_id=None,
-                     tmux_cmd="tmux", tmux_options=None, client_ip=None):
+        def __init__(
+            self,
+            session_id,
+            host,
+            port,
+            username,
+            password,
+            cols,
+            rows,
+            key=None,
+            ssh_options=None,
+            is_background=False,
+            persistent=False,
+            slot_id=None,
+            tmux_cmd="tmux",
+            tmux_options=None,
+            client_ip=None,
+        ):
             if spawn_delay:
                 time.sleep(spawn_delay)
             self.id = session_id
@@ -1825,8 +1905,7 @@ class TestPerIpSessionCapHTTP(unittest.TestCase):
         server._config_cache = None
         server._config_mtime = 0
         cls.httpd = server.Server(("127.0.0.1", cls.port), server.Handler)
-        cls.thread = threading.Thread(target=cls.httpd.serve_forever,
-                                      daemon=True)
+        cls.thread = threading.Thread(target=cls.httpd.serve_forever, daemon=True)
         cls.thread.start()
         time.sleep(0.2)
 
@@ -1836,6 +1915,7 @@ class TestPerIpSessionCapHTTP(unittest.TestCase):
         cls.httpd.server_close()
         os.environ.pop("WEBSH_CONFIG", None)
         import shutil
+
         shutil.rmtree(cls.tmpdir)
 
     def setUp(self):
@@ -1870,11 +1950,11 @@ class TestPerIpSessionCapHTTP(unittest.TestCase):
         return s
 
     def _post(self, body):
-        from urllib.request import urlopen, Request
-        url = "http://127.0.0.1:{}/api/connect".format(self.port)
+        from urllib.request import Request, urlopen
+
+        url = f"http://127.0.0.1:{self.port}/api/connect"
         data = json.dumps(body).encode("utf-8")
-        req = Request(url, data=data,
-                      headers={"Content-Type": "application/json"})
+        req = Request(url, data=data, headers={"Content-Type": "application/json"})
         try:
             resp = urlopen(req, timeout=5)
             return json.loads(resp.read().decode("utf-8")), resp.getcode()
@@ -1883,8 +1963,7 @@ class TestPerIpSessionCapHTTP(unittest.TestCase):
                 return json.loads(e.read().decode("utf-8")), e.code
             raise
 
-    _PAYLOAD = {"host": "ignored.example", "username": "u",
-                "password": "p", "cols": 80, "rows": 24}
+    _PAYLOAD = {"host": "ignored.example", "username": "u", "password": "p", "cols": 80, "rows": 24}
 
     def _assert_connect_ok(self, body, code):
         """Success-path assertion: 200 + a real session_id we can lookup.
@@ -1893,18 +1972,14 @@ class TestPerIpSessionCapHTTP(unittest.TestCase):
         pattern, which silently passed when the gate dropped entirely
         or always passed.
         """
-        self.assertEqual(
-            code, 200,
-            "expected 200 from connect, got {} body={}".format(code, body))
+        self.assertEqual(code, 200, f"expected 200 from connect, got {code} body={body}")
         sid = body.get("session_id", "")
-        self.assertTrue(server._UUID_RE.match(sid),
-                        "expected uuid session_id, got {!r}".format(sid))
+        self.assertTrue(server._UUID_RE.match(sid), f"expected uuid session_id, got {sid!r}")
         # Real (stubbed) Session was swapped in for the placeholder —
         # if the swap had been skipped, sessions[sid] would still be
         # the _SessionPlaceholder.
         self.assertIn(sid, server.sessions)
-        self.assertNotIsInstance(server.sessions[sid],
-                                 server._SessionPlaceholder)
+        self.assertNotIsInstance(server.sessions[sid], server._SessionPlaceholder)
 
     def test_cap_allows_at_or_below_limit(self):
         # 1 active session, cap is 2 → next connect must succeed (200)
@@ -1919,7 +1994,7 @@ class TestPerIpSessionCapHTTP(unittest.TestCase):
         # 127.0.0.1's connect.
         server.MAX_SESSIONS_PER_IP = 2
         for i in range(2):
-            server.sessions["fake-{}".format(i)] = self._fake("9.9.9.9")
+            server.sessions[f"fake-{i}"] = self._fake("9.9.9.9")
         body, code = self._post(self._PAYLOAD)
         self._assert_connect_ok(body, code)
 
@@ -1928,7 +2003,7 @@ class TestPerIpSessionCapHTTP(unittest.TestCase):
         # the connect must succeed.
         server.MAX_SESSIONS_PER_IP = 0
         for i in range(5):
-            server.sessions["fake-{}".format(i)] = self._fake("127.0.0.1")
+            server.sessions[f"fake-{i}"] = self._fake("127.0.0.1")
         body, code = self._post(self._PAYLOAD)
         self._assert_connect_ok(body, code)
 
@@ -1940,16 +2015,15 @@ class TestPerIpSessionCapHTTP(unittest.TestCase):
         cap = 3
         server.MAX_SESSIONS_PER_IP = cap
         for i in range(cap - 1):
-            server.sessions["fake-{}".format(i)] = self._fake("127.0.0.1")
+            server.sessions[f"fake-{i}"] = self._fake("127.0.0.1")
 
         body1, code1 = self._post(self._PAYLOAD)
         self._assert_connect_ok(body1, code1)
 
         body2, code2 = self._post(self._PAYLOAD)
         self.assertEqual(
-            code2, 429,
-            "expected per-IP 429 on the second request, got {} body={}".format(
-                code2, body2))
+            code2, 429, f"expected per-IP 429 on the second request, got {code2} body={body2}"
+        )
         self.assertIn("from your IP", body2.get("error", ""))
 
 
@@ -1982,8 +2056,7 @@ class TestPerIpSessionCapConcurrency(unittest.TestCase):
         server._config_cache = None
         server._config_mtime = 0
         cls.httpd = server.Server(("127.0.0.1", cls.port), server.Handler)
-        cls.thread = threading.Thread(target=cls.httpd.serve_forever,
-                                      daemon=True)
+        cls.thread = threading.Thread(target=cls.httpd.serve_forever, daemon=True)
         cls.thread.start()
         time.sleep(0.2)
 
@@ -1993,6 +2066,7 @@ class TestPerIpSessionCapConcurrency(unittest.TestCase):
         cls.httpd.server_close()
         os.environ.pop("WEBSH_CONFIG", None)
         import shutil
+
         shutil.rmtree(cls.tmpdir)
 
     def setUp(self):
@@ -2023,12 +2097,13 @@ class TestPerIpSessionCapConcurrency(unittest.TestCase):
         server.SSHSession = self._orig_session_cls
 
     def _post(self):
-        from urllib.request import urlopen, Request
-        url = "http://127.0.0.1:{}/api/connect".format(self.port)
-        body = json.dumps({"host": "ignored.example", "username": "u",
-                           "password": "p", "cols": 80, "rows": 24}).encode("utf-8")
-        req = Request(url, data=body,
-                      headers={"Content-Type": "application/json"})
+        from urllib.request import Request, urlopen
+
+        url = f"http://127.0.0.1:{self.port}/api/connect"
+        body = json.dumps(
+            {"host": "ignored.example", "username": "u", "password": "p", "cols": 80, "rows": 24}
+        ).encode("utf-8")
+        req = Request(url, data=body, headers={"Content-Type": "application/json"})
         try:
             resp = urlopen(req, timeout=10)
             return resp.getcode(), json.loads(resp.read().decode("utf-8"))
@@ -2042,6 +2117,7 @@ class TestPerIpSessionCapConcurrency(unittest.TestCase):
 
     def test_concurrent_connects_respect_cap(self):
         from concurrent.futures import ThreadPoolExecutor
+
         cap = 3
         burst = cap + 5
         server.MAX_SESSIONS_PER_IP = cap
@@ -2052,22 +2128,23 @@ class TestPerIpSessionCapConcurrency(unittest.TestCase):
 
         codes = [code for code, _ in results]
         ok = [r for r in results if 200 <= r[0] < 300]
-        rate_limited = [r for r in results
-                        if r[0] == 429
-                        and "from your IP" in r[1].get("error", "")]
+        rate_limited = [
+            r for r in results if r[0] == 429 and "from your IP" in r[1].get("error", "")
+        ]
 
         self.assertEqual(
-            len(ok), cap,
-            "expected exactly cap={} successful connects, got {} (codes: {})".format(
-                cap, len(ok), codes))
+            len(ok),
+            cap,
+            f"expected exactly cap={cap} successful connects, got {len(ok)} (codes: {codes})",
+        )
         self.assertEqual(
-            len(rate_limited), burst - cap,
-            "expected exactly {} per-IP 429s, got {} (codes: {})".format(
-                burst - cap, len(rate_limited), codes))
+            len(rate_limited),
+            burst - cap,
+            f"expected exactly {burst - cap} per-IP 429s, got {len(rate_limited)} (codes: {codes})",
+        )
         # And no other failure modes — every response must have been
         # accounted for above.
-        self.assertEqual(len(ok) + len(rate_limited), burst,
-                         "unexpected response codes: {}".format(codes))
+        self.assertEqual(len(ok) + len(rate_limited), burst, f"unexpected response codes: {codes}")
 
 
 class TestUUIDValidation(unittest.TestCase):
@@ -2139,9 +2216,7 @@ class TestPerIpMisconfigWarn(unittest.TestCase):
         server.MAX_SESSIONS_PER_IP = 5
         with unittest.mock.patch.object(server, "_log") as mock_log:
             server._warn_per_ip_misconfig()
-        self.assertFalse(
-            mock_log.called,
-            "no WARN expected for a normally-configured per-IP cap")
+        self.assertFalse(mock_log.called, "no WARN expected for a normally-configured per-IP cap")
 
     def test_silent_when_disabled(self):
         # 0 is the documented "off" sentinel — must not warn.
@@ -2174,6 +2249,7 @@ class TestPerIpMisconfigWarn(unittest.TestCase):
 # These guard the remote ssh command string, so any hole here is a
 # potential RCE on the target. Tests the regex in isolation and then the
 # HTTP layer in TestHTTPApi below.
+
 
 class TestSlotIdRegex(unittest.TestCase):
 
@@ -2271,6 +2347,7 @@ class TestTmuxCmdRegex(unittest.TestCase):
 # AUTH_FAIL_PATTERNS is scanned against lowered PTY output. Wrong hits
 # kill live sessions on benign text; wrong misses loop on bad creds.
 
+
 class TestAuthFailPatterns(unittest.TestCase):
 
     def _hit(self, text):
@@ -2278,8 +2355,7 @@ class TestAuthFailPatterns(unittest.TestCase):
         return any(p in t for p in server.AUTH_FAIL_PATTERNS)
 
     def test_permission_denied(self):
-        self.assertTrue(self._hit(
-            "Permission denied, please try again."))
+        self.assertTrue(self._hit("Permission denied, please try again."))
 
     def test_permission_denied_uppercase(self):
         self.assertTrue(self._hit("PERMISSION DENIED"))
@@ -2291,13 +2367,12 @@ class TestAuthFailPatterns(unittest.TestCase):
         self.assertTrue(self._hit("Access denied for user"))
 
     def test_too_many_auth_failures(self):
-        self.assertTrue(self._hit(
-            "Received disconnect from 1.2.3.4: Too many "
-            "authentication failures"))
+        self.assertTrue(
+            self._hit("Received disconnect from 1.2.3.4: Too many " "authentication failures")
+        )
 
     def test_benign_login_banner(self):
-        self.assertFalse(self._hit(
-            "Welcome to Ubuntu 24.04.1 LTS\nLast login: Tue Apr 15"))
+        self.assertFalse(self._hit("Welcome to Ubuntu 24.04.1 LTS\nLast login: Tue Apr 15"))
 
     def test_benign_shell_prompt(self):
         self.assertFalse(self._hit("user@host:~$ "))
@@ -2307,6 +2382,7 @@ class TestAuthFailPatterns(unittest.TestCase):
 # After the fix, SSHSession.read() only bumps last_activity on non-empty
 # reads. Previously every call (~100/s during long-poll) reset it and
 # defeated the server-side idle timeout.
+
 
 class TestIdleTimer(unittest.TestCase):
 
@@ -2364,6 +2440,7 @@ class TestIdleTimer(unittest.TestCase):
 # from set() in microseconds). Wake-on-FIN: ≤20ms (one slice). Wake-on-
 # timeout: at deadline ±20ms. Idle sessions stop spinning a 100 Hz loop.
 
+
 class TestSessionNotify(unittest.TestCase):
 
     def _fake(self):
@@ -2385,25 +2462,26 @@ class TestSessionNotify(unittest.TestCase):
         t0 = time.time()
         s.wait_for_data(None, timeout=2.0)
         elapsed = time.time() - t0
-        self.assertLess(elapsed, 0.05,
+        self.assertLess(
+            elapsed,
+            0.05,
             "wait should return immediately on pre-existing signal; "
-            "took {:.1f} ms".format(elapsed * 1000))
+            f"took {elapsed * 1000:.1f} ms",
+        )
 
     def test_wait_blocks_full_timeout_when_unsignaled(self):
         s = self._fake()
         t0 = time.time()
         s.wait_for_data(None, timeout=0.1)
         elapsed = time.time() - t0
-        self.assertGreaterEqual(elapsed, 0.05,
-            "wait must actually block, not spin; elapsed {:.1f} ms"
-            .format(elapsed * 1000))
+        self.assertGreaterEqual(
+            elapsed, 0.05, f"wait must actually block, not spin; elapsed {elapsed * 1000:.1f} ms"
+        )
         # Upper bound is generous — on a heavily-loaded CI runner
         # scheduler jitter alone can push the wakeup well past the
         # timeout. The intent is "doesn't hang forever", not "hits
         # the timeout exactly".
-        self.assertLess(elapsed, 1.0,
-            "wait shouldn't overshoot; elapsed {:.1f} ms"
-            .format(elapsed * 1000))
+        self.assertLess(elapsed, 1.0, f"wait shouldn't overshoot; elapsed {elapsed * 1000:.1f} ms")
 
     def test_cross_thread_signal_wakes_within_milliseconds(self):
         """Producer thread signals after a short delay; consumer parked
@@ -2430,11 +2508,15 @@ class TestSessionNotify(unittest.TestCase):
         # GitHub Actions free tier under contention we've seen 50-
         # 150ms. The test still proves the wait actually blocked
         # via the lower bound below.
-        self.assertLess(latency_ms, 200,
-            "signal->wakeup latency too high: {:.1f} ms (target <5 ms, "
-            "200 ms is the CI-flake margin)".format(latency_ms))
-        self.assertGreaterEqual(wakeup - t0, 0.04,
-            "consumer woke before producer signaled — false wakeup?")
+        self.assertLess(
+            latency_ms,
+            200,
+            f"signal->wakeup latency too high: {latency_ms:.1f} ms (target <5 ms, "
+            "200 ms is the CI-flake margin)",
+        )
+        self.assertGreaterEqual(
+            wakeup - t0, 0.04, "consumer woke before producer signaled — false wakeup?"
+        )
 
     def test_repeated_signals_coalesce(self):
         """100 K signals must not block, raise, or leave the Event in
@@ -2462,6 +2544,7 @@ class TestSessionNotify(unittest.TestCase):
         socketpair and passing the other to wait_for_data via a
         caller-owned selector."""
         import socket
+
         a, b = socket.socketpair()
         s = self._fake()
         try:
@@ -2475,9 +2558,11 @@ class TestSessionNotify(unittest.TestCase):
             # so worst-case real latency is ~one slice. 200ms is the
             # slow-CI flake margin (kept consistent with other latency
             # tests).
-            self.assertLess(elapsed, 0.20,
-                "FIN must wake wait_for_data within ~one slice; took "
-                "{:.1f} ms".format(elapsed * 1000))
+            self.assertLess(
+                elapsed,
+                0.20,
+                "FIN must wake wait_for_data within ~one slice; took " f"{elapsed * 1000:.1f} ms",
+            )
         finally:
             a.close()
             b.close()
@@ -2501,9 +2586,11 @@ class TestSessionNotify(unittest.TestCase):
         s.wait_for_data(None, timeout=0.5)
         elapsed = time.time() - t0
         # The fallback sleeps min(timeout, POLL_INTERVAL=0.01).
-        self.assertLess(elapsed, 0.10,
-            "stripped Event must short-circuit the wait; elapsed "
-            "{:.1f} ms".format(elapsed * 1000))
+        self.assertLess(
+            elapsed,
+            0.10,
+            "stripped Event must short-circuit the wait; elapsed " f"{elapsed * 1000:.1f} ms",
+        )
 
     def test_zero_timeout_returns_immediately(self):
         s = self._fake()
@@ -2557,11 +2644,8 @@ class TestSessionNotify(unittest.TestCase):
         time.sleep(0.05)  # ensure consumer is parked
         s.unread(b"deferred bytes")
         t.join(timeout=1.0)
-        self.assertEqual(len(wakeup), 1,
-                         "consumer did not wake on unread()")
-        self.assertLess(wakeup[0], 0.3,
-                        "wakeup latency too high: {:.1f} ms"
-                        .format(wakeup[0] * 1000))
+        self.assertEqual(len(wakeup), 1, "consumer did not wake on unread()")
+        self.assertLess(wakeup[0], 0.3, f"wakeup latency too high: {wakeup[0] * 1000:.1f} ms")
 
     def test_wait_with_cached_selector_fast_path(self):
         """Hot-loop scenario: caller pre-builds a selector with the
@@ -2570,6 +2654,7 @@ class TestSessionNotify(unittest.TestCase):
         close overhead. Verify the wakeup contract still holds when
         this path is exercised."""
         import socket
+
         a, b = socket.socketpair()
         s = self._fake()
         try:
@@ -2601,9 +2686,9 @@ class TestSessionNotify(unittest.TestCase):
                 latency_ms = (time.time() - feed_time[0]) * 1000
                 # Same generous CI margin as the one-shot path — see
                 # test_cross_thread_signal_wakes_within_milliseconds.
-                self.assertLess(latency_ms, 200,
-                    "cached-selector signal->wakeup: {:.1f} ms"
-                    .format(latency_ms))
+                self.assertLess(
+                    latency_ms, 200, f"cached-selector signal->wakeup: {latency_ms:.1f} ms"
+                )
         finally:
             a.close()
             b.close()
@@ -2613,6 +2698,7 @@ class TestSessionNotify(unittest.TestCase):
 # Separate class so we can start the server *without* restrict_hosts;
 # slot_id/tmux_cmd validation happens before any host/connection check,
 # so responses are deterministic 400s.
+
 
 class TestConnectValidation(unittest.TestCase):
 
@@ -2632,8 +2718,7 @@ class TestConnectValidation(unittest.TestCase):
         server._config_mtime = 0
 
         cls.httpd = server.Server(("127.0.0.1", cls.port), server.Handler)
-        cls.thread = threading.Thread(target=cls.httpd.serve_forever,
-                                      daemon=True)
+        cls.thread = threading.Thread(target=cls.httpd.serve_forever, daemon=True)
         cls.thread.start()
         time.sleep(0.2)
 
@@ -2643,6 +2728,7 @@ class TestConnectValidation(unittest.TestCase):
         cls.httpd.server_close()
         os.environ.pop("WEBSH_CONFIG", None)
         import shutil
+
         shutil.rmtree(cls.tmpdir)
 
     def setUp(self):
@@ -2651,88 +2737,136 @@ class TestConnectValidation(unittest.TestCase):
         server._rate_limits.clear()
 
     def _post(self, path, body):
-        from urllib.request import urlopen, Request
-        url = "http://127.0.0.1:{0}{1}".format(self.port, path)
+        from urllib.request import Request, urlopen
+
+        url = f"http://127.0.0.1:{self.port}{path}"
         data = json.dumps(body).encode("utf-8")
-        req = Request(url, data=data,
-                      headers={"Content-Type": "application/json"})
+        req = Request(url, data=data, headers={"Content-Type": "application/json"})
         try:
             resp = urlopen(req, timeout=5)
             return json.loads(resp.read().decode("utf-8")), resp.getcode()
         except Exception as e:
-            if hasattr(e, 'read'):
+            if hasattr(e, "read"):
                 return json.loads(e.read().decode("utf-8")), e.code
             raise
 
     def test_persistent_without_slot_id_rejected(self):
-        body, code = self._post("/api/connect", {
-            "host": "example.com", "username": "u", "password": "p",
-            "persistent": True, "cols": 80, "rows": 24
-        })
+        body, code = self._post(
+            "/api/connect",
+            {
+                "host": "example.com",
+                "username": "u",
+                "password": "p",
+                "persistent": True,
+                "cols": 80,
+                "rows": 24,
+            },
+        )
         self.assertEqual(code, 400)
         self.assertIn("slot_id", body["error"])
 
     def test_slot_id_with_shell_chars_rejected(self):
-        body, code = self._post("/api/connect", {
-            "host": "example.com", "username": "u", "password": "p",
-            "persistent": True, "slot_id": "a;rm -rf /",
-            "cols": 80, "rows": 24
-        })
+        body, code = self._post(
+            "/api/connect",
+            {
+                "host": "example.com",
+                "username": "u",
+                "password": "p",
+                "persistent": True,
+                "slot_id": "a;rm -rf /",
+                "cols": 80,
+                "rows": 24,
+            },
+        )
         self.assertEqual(code, 400)
         self.assertIn("slot_id", body["error"])
 
     def test_slot_id_too_long_rejected(self):
-        body, code = self._post("/api/connect", {
-            "host": "example.com", "username": "u", "password": "p",
-            "persistent": True, "slot_id": "a" * 65,
-            "cols": 80, "rows": 24
-        })
+        body, code = self._post(
+            "/api/connect",
+            {
+                "host": "example.com",
+                "username": "u",
+                "password": "p",
+                "persistent": True,
+                "slot_id": "a" * 65,
+                "cols": 80,
+                "rows": 24,
+            },
+        )
         self.assertEqual(code, 400)
 
     def test_resume_slot_id_implies_persistent(self):
         """resume_slot_id alone must trigger the slot_id validator."""
-        body, code = self._post("/api/connect", {
-            "host": "example.com", "username": "u", "password": "p",
-            "resume_slot_id": "bad id with spaces",
-            "cols": 80, "rows": 24
-        })
+        body, code = self._post(
+            "/api/connect",
+            {
+                "host": "example.com",
+                "username": "u",
+                "password": "p",
+                "resume_slot_id": "bad id with spaces",
+                "cols": 80,
+                "rows": 24,
+            },
+        )
         self.assertEqual(code, 400)
         self.assertIn("slot_id", body["error"])
 
     def test_tmux_cmd_with_shell_chars_rejected(self):
-        body, code = self._post("/api/connect", {
-            "host": "example.com", "username": "u", "password": "p",
-            "persistent": True, "slot_id": "ok",
-            "tmux_cmd": "tmux; cat /etc/shadow",
-            "cols": 80, "rows": 24
-        })
+        body, code = self._post(
+            "/api/connect",
+            {
+                "host": "example.com",
+                "username": "u",
+                "password": "p",
+                "persistent": True,
+                "slot_id": "ok",
+                "tmux_cmd": "tmux; cat /etc/shadow",
+                "cols": 80,
+                "rows": 24,
+            },
+        )
         self.assertEqual(code, 400)
         self.assertIn("tmux_cmd", body["error"])
 
     def test_tmux_cmd_valid_absolute_accepted(self):
         """Valid tmux_cmd passes validation; later failure is fine."""
-        body, code = self._post("/api/connect", {
-            "host": "example.com", "username": "u", "password": "p",
-            "persistent": True, "slot_id": "ok",
-            "tmux_cmd": "/usr/local/bin/tmux",
-            "cols": 80, "rows": 24
-        })
+        body, code = self._post(
+            "/api/connect",
+            {
+                "host": "example.com",
+                "username": "u",
+                "password": "p",
+                "persistent": True,
+                "slot_id": "ok",
+                "tmux_cmd": "/usr/local/bin/tmux",
+                "cols": 80,
+                "rows": 24,
+            },
+        )
         # Connect may fail downstream (no real ssh target), but must NOT
         # fail validation.
         self.assertNotEqual(code, 400)
 
     def test_non_persistent_ignores_slot_id(self):
         """Without persistent flag, any slot_id value is ignored."""
-        body, code = self._post("/api/connect", {
-            "host": "example.com", "username": "u", "password": "p",
-            "slot_id": "anything goes ;$`",
-            "cols": 80, "rows": 24
-        })
+        body, code = self._post(
+            "/api/connect",
+            {
+                "host": "example.com",
+                "username": "u",
+                "password": "p",
+                "slot_id": "anything goes ;$`",
+                "cols": 80,
+                "rows": 24,
+            },
+        )
         # Not 400 from slot_id validator — request proceeds to spawn.
         self.assertNotEqual(code, 400)
 
 
 # ── _build_remote_command (TTL watchdog) ───────────────────────────────
+
 
 class TestBuildRemoteCommand(unittest.TestCase):
     """Static tests for the remote shell command that ssh runs on the
@@ -2743,9 +2877,7 @@ class TestBuildRemoteCommand(unittest.TestCase):
         """Return (ok, stderr). Runs `sh -n` — parses but does not
         execute the script. Catches quoting errors and other syntax
         bugs in the generated string without actually spawning tmux."""
-        r = subprocess.run(
-            ["sh", "-n"], input=script, text=True,
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=5)
+        r = subprocess.run(["sh", "-n"], input=script, text=True, capture_output=True, timeout=5)
         return r.returncode == 0, r.stderr
 
     def test_ttl_zero_returns_plain_exec(self):
@@ -2753,8 +2885,9 @@ class TestBuildRemoteCommand(unittest.TestCase):
         self.assertEqual(
             cmd,
             'exec tmux new-session -A -D -s websh-alice -- "$SHELL" -l'
-            ' \\; set -g mouse on'
-            ' \\; set -g status off')
+            " \\; set -g mouse on"
+            " \\; set -g status off",
+        )
 
     def test_ttl_negative_treated_as_disabled(self):
         # The _build function is called with TMUX_IDLE_TTL which is
@@ -2771,10 +2904,13 @@ class TestBuildRemoteCommand(unittest.TestCase):
         self.assertIn("kill-session -t websh-alice", cmd)
         self.assertIn("-ge 3600", cmd)  # the TTL comparison
         # Ends with the exec so the login shell doesn't linger.
-        self.assertTrue(cmd.rstrip().endswith(
-            'exec tmux new-session -A -D -s websh-alice -- "$SHELL" -l'
-            ' \\; set -g mouse on'
-            ' \\; set -g status off'))
+        self.assertTrue(
+            cmd.rstrip().endswith(
+                'exec tmux new-session -A -D -s websh-alice -- "$SHELL" -l'
+                " \\; set -g mouse on"
+                " \\; set -g status off"
+            )
+        )
 
     def test_status_off_baked_into_command(self):
         """tmux's status bar is hidden by default — every command must
@@ -2783,14 +2919,17 @@ class TestBuildRemoteCommand(unittest.TestCase):
         win on tmux's last-write-wins option semantics."""
         for tmux_options in (None, [], [("set-clipboard", "off")]):
             for ttl in (0, 3600):
-                cmd = server._build_remote_command(
-                    "ok", "tmux", ttl, tmux_options=tmux_options)
-                self.assertIn(' \\; set -g status off', cmd,
-                    "missing baked-in `status off` for "
-                    "tmux_options=%r, ttl=%d" % (tmux_options, ttl))
-                self.assertNotIn(' \\; set -g status on', cmd,
-                    "stray `status on` would override the baseline "
-                    "for tmux_options=%r, ttl=%d" % (tmux_options, ttl))
+                cmd = server._build_remote_command("ok", "tmux", ttl, tmux_options=tmux_options)
+                self.assertIn(
+                    " \\; set -g status off",
+                    cmd,
+                    f"missing baked-in `status off` for tmux_options={tmux_options!r}, ttl={ttl:d}",
+                )
+                self.assertNotIn(
+                    " \\; set -g status on",
+                    cmd,
+                    f"stray `status on` would override the baseline for tmux_options={tmux_options!r}, ttl={ttl:d}",
+                )
 
     def test_ttl_uses_session_last_attached(self):
         """Watchdog must read session_last_attached so reconnects reset
@@ -2826,8 +2965,7 @@ class TestBuildRemoteCommand(unittest.TestCase):
         self.assertIn("kill -0", cmd)
 
     def test_custom_tmux_cmd_used_everywhere(self):
-        cmd = server._build_remote_command(
-            "ok", "/usr/local/bin/tmux", 3600)
+        cmd = server._build_remote_command("ok", "/usr/local/bin/tmux", 3600)
         # Must use the custom path in all tmux invocations, including
         # inside the watchdog loop. Count > 1 because of has-session,
         # display, kill-session, and the final attach.
@@ -2837,19 +2975,17 @@ class TestBuildRemoteCommand(unittest.TestCase):
         self.assertNotIn(" tmux ", " " + cmd)
 
     def test_sh_syntax_valid_ttl_zero(self):
-        ok, err = self._sh_syntax_ok(
-            server._build_remote_command("slot_1", "tmux", 0))
+        ok, err = self._sh_syntax_ok(server._build_remote_command("slot_1", "tmux", 0))
         self.assertTrue(ok, "sh -n rejected ttl=0 command: " + err)
 
     def test_sh_syntax_valid_ttl_positive(self):
-        ok, err = self._sh_syntax_ok(
-            server._build_remote_command("slot_1", "tmux", 86400))
+        ok, err = self._sh_syntax_ok(server._build_remote_command("slot_1", "tmux", 86400))
         self.assertTrue(ok, "sh -n rejected ttl=86400 command: " + err)
 
     def test_sh_syntax_valid_with_path_tmux(self):
         ok, err = self._sh_syntax_ok(
-            server._build_remote_command(
-                "slot_1", "/usr/local/bin/tmux", 86400))
+            server._build_remote_command("slot_1", "/usr/local/bin/tmux", 86400)
+        )
         self.assertTrue(ok, "sh -n rejected custom tmux path: " + err)
 
     def test_watchdog_body_has_no_single_quotes(self):
@@ -2878,16 +3014,16 @@ class TestBuildRemoteCommand(unittest.TestCase):
         mouse on` is part of the baseline (hardcoded, not via the
         options list) so the chain starts with it before user options."""
         cmd = server._build_remote_command(
-            "ok", "tmux", 0,
-            tmux_options=[("set-clipboard", "on"),
-                          ("history-limit", "100000")])
+            "ok", "tmux", 0, tmux_options=[("set-clipboard", "on"), ("history-limit", "100000")]
+        )
         self.assertIn(
             'new-session -A -D -s websh-ok -- "$SHELL" -l'
-            ' \\; set -g mouse on'
-            ' \\; set -g status off'
-            ' \\; set -g set-clipboard on'
-            ' \\; set -g history-limit 100000',
-            cmd)
+            " \\; set -g mouse on"
+            " \\; set -g status off"
+            " \\; set -g set-clipboard on"
+            " \\; set -g history-limit 100000",
+            cmd,
+        )
 
     def test_mouse_on_baked_into_command(self):
         """Mouse is hardcoded on the server side — every command must
@@ -2896,33 +3032,37 @@ class TestBuildRemoteCommand(unittest.TestCase):
         win on tmux's last-write-wins option semantics."""
         for tmux_options in (None, [], [("set-clipboard", "off")]):
             for ttl in (0, 3600):
-                cmd = server._build_remote_command(
-                    "ok", "tmux", ttl, tmux_options=tmux_options)
-                self.assertIn(' \\; set -g mouse on', cmd,
-                    "missing baked-in mouse on for "
-                    "tmux_options=%r, ttl=%d" % (tmux_options, ttl))
-                self.assertNotIn(' \\; set -g mouse off', cmd,
-                    "stray `mouse off` would override the baseline "
-                    "for tmux_options=%r, ttl=%d" % (tmux_options, ttl))
+                cmd = server._build_remote_command("ok", "tmux", ttl, tmux_options=tmux_options)
+                self.assertIn(
+                    " \\; set -g mouse on",
+                    cmd,
+                    f"missing baked-in mouse on for tmux_options={tmux_options!r}, ttl={ttl:d}",
+                )
+                self.assertNotIn(
+                    " \\; set -g mouse off",
+                    cmd,
+                    f"stray `mouse off` would override the baseline for tmux_options={tmux_options!r}, ttl={ttl:d}",
+                )
 
     def test_tmux_options_none_leaves_command_unchanged(self):
         baseline = server._build_remote_command("ok", "tmux", 0)
-        self.assertEqual(
-            server._build_remote_command("ok", "tmux", 0, tmux_options=None),
-            baseline)
-        self.assertEqual(
-            server._build_remote_command("ok", "tmux", 0, tmux_options=[]),
-            baseline)
+        self.assertEqual(server._build_remote_command("ok", "tmux", 0, tmux_options=None), baseline)
+        self.assertEqual(server._build_remote_command("ok", "tmux", 0, tmux_options=[]), baseline)
 
     def test_tmux_options_sh_syntax_valid_with_ttl(self):
-        ok, err = self._sh_syntax_ok(server._build_remote_command(
-            "ok", "tmux", 86400,
-            tmux_options=[("set-clipboard", "off"),
-                          ("history-limit", "50000")]))
+        ok, err = self._sh_syntax_ok(
+            server._build_remote_command(
+                "ok",
+                "tmux",
+                86400,
+                tmux_options=[("set-clipboard", "off"), ("history-limit", "50000")],
+            )
+        )
         self.assertTrue(ok, "sh -n rejected with tmux_options: " + err)
 
 
 # ── _validate_tmux_options ─────────────────────────────────────────────
+
 
 class TestValidateTmuxOptions(unittest.TestCase):
     """The /api/connect body is untrusted — only the keys/values listed
@@ -2933,21 +3073,21 @@ class TestValidateTmuxOptions(unittest.TestCase):
 
     def test_bool_true_becomes_on(self):
         self.assertEqual(
-            server._validate_tmux_options({"tmux_set_clipboard": True}),
-            [("set-clipboard", "on")])
+            server._validate_tmux_options({"tmux_set_clipboard": True}), [("set-clipboard", "on")]
+        )
 
     def test_bool_false_becomes_off(self):
         self.assertEqual(
-            server._validate_tmux_options({"tmux_set_clipboard": False}),
-            [("set-clipboard", "off")])
+            server._validate_tmux_options({"tmux_set_clipboard": False}), [("set-clipboard", "off")]
+        )
 
     def test_bool_string_on_off(self):
         self.assertEqual(
-            server._validate_tmux_options({"tmux_set_clipboard": "on"}),
-            [("set-clipboard", "on")])
+            server._validate_tmux_options({"tmux_set_clipboard": "on"}), [("set-clipboard", "on")]
+        )
         self.assertEqual(
-            server._validate_tmux_options({"tmux_set_clipboard": "off"}),
-            [("set-clipboard", "off")])
+            server._validate_tmux_options({"tmux_set_clipboard": "off"}), [("set-clipboard", "off")]
+        )
 
     def test_bool_garbage_dropped(self):
         # 'true', 2, None — none of these match the allow-list
@@ -2955,33 +3095,29 @@ class TestValidateTmuxOptions(unittest.TestCase):
             self.assertEqual(
                 server._validate_tmux_options({"tmux_set_clipboard": v}),
                 [],
-                "value %r should have been dropped" % (v,))
+                f"value {v!r} should have been dropped",
+            )
 
     def test_history_limit_in_range(self):
         self.assertEqual(
             server._validate_tmux_options({"tmux_history_limit": 100000}),
-            [("history-limit", "100000")])
+            [("history-limit", "100000")],
+        )
 
     def test_history_limit_string_int_accepted(self):
         self.assertEqual(
             server._validate_tmux_options({"tmux_history_limit": "5000"}),
-            [("history-limit", "5000")])
+            [("history-limit", "5000")],
+        )
 
     def test_history_limit_below_min_dropped(self):
-        self.assertEqual(
-            server._validate_tmux_options({"tmux_history_limit": 50}), [])
+        self.assertEqual(server._validate_tmux_options({"tmux_history_limit": 50}), [])
 
     def test_history_limit_above_max_dropped(self):
-        self.assertEqual(
-            server._validate_tmux_options(
-                {"tmux_history_limit": 99_999_999}),
-            [])
+        self.assertEqual(server._validate_tmux_options({"tmux_history_limit": 99_999_999}), [])
 
     def test_history_limit_non_numeric_dropped(self):
-        self.assertEqual(
-            server._validate_tmux_options(
-                {"tmux_history_limit": "lots"}),
-            [])
+        self.assertEqual(server._validate_tmux_options({"tmux_history_limit": "lots"}), [])
 
     def test_unknown_keys_ignored(self):
         body = {
@@ -2991,9 +3127,7 @@ class TestValidateTmuxOptions(unittest.TestCase):
             "tmux_mouse": True,  # legacy key, no longer on the allow-list
             "tmux_set_clipboard": True,
         }
-        self.assertEqual(
-            server._validate_tmux_options(body),
-            [("set-clipboard", "on")])
+        self.assertEqual(server._validate_tmux_options(body), [("set-clipboard", "on")])
 
     def test_combined_body(self):
         body = {
@@ -3002,8 +3136,8 @@ class TestValidateTmuxOptions(unittest.TestCase):
         }
         self.assertEqual(
             server._validate_tmux_options(body),
-            [("set-clipboard", "off"),
-             ("history-limit", "200000")])
+            [("set-clipboard", "off"), ("history-limit", "200000")],
+        )
 
 
 # Fake tmux used by TestWatchdogRuntime — simulates has-session,
@@ -3072,6 +3206,7 @@ class TestWatchdogRuntime(unittest.TestCase):
         except (OSError, ValueError):
             pass
         import shutil
+
         shutil.rmtree(self.tmpdir, ignore_errors=True)
 
     def _run(self, cmd, timeout=5):
@@ -3080,8 +3215,12 @@ class TestWatchdogRuntime(unittest.TestCase):
         # watchdog keeps running — that's the process we actually want
         # to observe.
         p = subprocess.Popen(
-            ["sh", "-c", cmd], env=self.env, cwd=self.tmpdir,
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            ["sh", "-c", cmd],
+            env=self.env,
+            cwd=self.tmpdir,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
         p.wait(timeout=timeout)
 
     def _sessions(self):
@@ -3099,8 +3238,7 @@ class TestWatchdogRuntime(unittest.TestCase):
         with open(info, "w") as f:
             f.write("0 0")
 
-        cmd = server._build_remote_command(
-            "rt", self.fake_tmux, ttl_seconds=1, poll_seconds=1)
+        cmd = server._build_remote_command("rt", self.fake_tmux, ttl_seconds=1, poll_seconds=1)
         self._run(cmd)
 
         # Session should exist right after creation.
@@ -3114,8 +3252,8 @@ class TestWatchdogRuntime(unittest.TestCase):
                 break
             time.sleep(0.2)
         self.assertNotIn(
-            "websh-rt", self._sessions(),
-            "watchdog did not kill abandoned session within deadline")
+            "websh-rt", self._sessions(), "watchdog did not kill abandoned session within deadline"
+        )
 
     def test_watchdog_keeps_alive_while_attached(self):
         # Simulate a client staying attached: att=1.
@@ -3123,8 +3261,7 @@ class TestWatchdogRuntime(unittest.TestCase):
         with open(info, "w") as f:
             f.write("1 0")
 
-        cmd = server._build_remote_command(
-            "rt", self.fake_tmux, ttl_seconds=1, poll_seconds=1)
+        cmd = server._build_remote_command("rt", self.fake_tmux, ttl_seconds=1, poll_seconds=1)
         self._run(cmd)
 
         # Even past TTL, session must survive because the attached
@@ -3134,8 +3271,10 @@ class TestWatchdogRuntime(unittest.TestCase):
         # the second cycle).
         time.sleep(1.5)
         self.assertIn(
-            "websh-rt", self._sessions(),
-            "watchdog killed a session that still had an attached client")
+            "websh-rt",
+            self._sessions(),
+            "watchdog killed a session that still had an attached client",
+        )
 
     def test_watchdog_idempotent_across_reconnects(self):
         # Two consecutive runs must not produce two watchdogs.
@@ -3143,8 +3282,7 @@ class TestWatchdogRuntime(unittest.TestCase):
         with open(info, "w") as f:
             f.write("1 0")  # keep alive so we can observe pidfile
 
-        cmd = server._build_remote_command(
-            "rt", self.fake_tmux, ttl_seconds=60, poll_seconds=60)
+        cmd = server._build_remote_command("rt", self.fake_tmux, ttl_seconds=60, poll_seconds=60)
         self._run(cmd)
 
         pidfile = os.path.join(self.tmpdir, ".websh-ttl-rt.pid")
@@ -3163,17 +3301,26 @@ class TestWatchdogRuntime(unittest.TestCase):
         with open(pidfile) as f:
             second_pid = int(f.read().strip())
         self.assertEqual(
-            first_pid, second_pid,
-            "reconnect spawned a second watchdog instead of reusing the first")
+            first_pid,
+            second_pid,
+            "reconnect spawned a second watchdog instead of reusing the first",
+        )
 
 
 # ── terminate_remote_tmux + /api/disconnect terminate flag ─────────────
 
+
 class TestTerminateRemoteTmux(unittest.TestCase):
     """Direct unit tests for SSHSession.terminate_remote_tmux()."""
 
-    def _fake_session(self, persistent=True, slot_id="alice_host_22_xy",
-                      alive=True, master_fd=-1, control_path=None):
+    def _fake_session(
+        self,
+        persistent=True,
+        slot_id="alice_host_22_xy",
+        alive=True,
+        master_fd=-1,
+        control_path=None,
+    ):
         s = server.SSHSession.__new__(server.SSHSession)
         s.id = "fake-" + (slot_id or "x")
         s.persistent = persistent
@@ -3212,10 +3359,8 @@ class TestTerminateRemoteTmux(unittest.TestCase):
                 data = os.read(r, 8192)
             except (BlockingIOError, OSError):
                 data = b""
-            self.assertIn(
-                b"\x02:kill-session -t websh-alice_host_22_xy\r", data)
-            self.assertIn(
-                b"\x03tmux kill-session -t websh-alice_host_22_xy\r", data)
+            self.assertIn(b"\x02:kill-session -t websh-alice_host_22_xy\r", data)
+            self.assertIn(b"\x03tmux kill-session -t websh-alice_host_22_xy\r", data)
         finally:
             for fd in (r, w):
                 try:
@@ -3229,10 +3374,12 @@ class TestTerminateRemoteTmux(unittest.TestCase):
             s = self._fake_session(slot_id="ok", master_fd=w)
             # First sleep flips alive=False so the second write is skipped.
             calls = {"n": 0}
+
             def fake_sleep(_):
                 calls["n"] += 1
                 if calls["n"] == 1:
                     s.alive = False
+
             with unittest.mock.patch.object(time, "sleep", fake_sleep):
                 s.terminate_remote_tmux()
             os.set_blocking(r, False)
@@ -3272,11 +3419,15 @@ class TestTerminateRemoteTmux(unittest.TestCase):
         try:
             s = self._fake_session(slot_id="ok", control_path=sock)
             calls = []
+
             def fake_run(cmd, **kw):
                 calls.append(cmd)
+
                 class R:
                     returncode = 0
+
                 return R()
+
             with unittest.mock.patch.object(server.subprocess, "run", fake_run):
                 s.terminate_remote_tmux()
             self.assertEqual(len(calls), 1)
@@ -3287,6 +3438,7 @@ class TestTerminateRemoteTmux(unittest.TestCase):
             self.assertIn("websh-ok", cmd)
         finally:
             import shutil
+
             shutil.rmtree(tmpdir, ignore_errors=True)
 
     def test_primary_falls_back_to_pty_on_nonzero_exit(self):
@@ -3296,12 +3448,14 @@ class TestTerminateRemoteTmux(unittest.TestCase):
             f.write("")
         r, w = os.pipe()
         try:
-            s = self._fake_session(
-                slot_id="ok", master_fd=w, control_path=sock)
+            s = self._fake_session(slot_id="ok", master_fd=w, control_path=sock)
+
             def fake_run(cmd, **kw):
                 class R:
                     returncode = 1
+
                 return R()
+
             with unittest.mock.patch.object(server.subprocess, "run", fake_run):
                 with unittest.mock.patch.object(time, "sleep", lambda _: None):
                     s.terminate_remote_tmux()
@@ -3320,20 +3474,25 @@ class TestTerminateRemoteTmux(unittest.TestCase):
                 except OSError:
                     pass
             import shutil
+
             shutil.rmtree(tmpdir, ignore_errors=True)
 
     def test_primary_skipped_when_socket_missing(self):
         # control_path is set but the file doesn't exist (master still
         # authenticating, or crashed).
         s = self._fake_session(
-            slot_id="ok", master_fd=-1,
-            control_path="/nonexistent/websh-mux-xxxx.sock")
+            slot_id="ok", master_fd=-1, control_path="/nonexistent/websh-mux-xxxx.sock"
+        )
         called = {"n": 0}
+
         def fake_run(cmd, **kw):
             called["n"] += 1
+
             class R:
                 returncode = 0
+
             return R()
+
         # master_fd is -1 (sentinel) so the fallback path early-returns,
         # but the alive check also short-circuits it when alive=False.
         s.alive = False
@@ -3347,8 +3506,7 @@ class TestPushTmuxOptions(unittest.TestCase):
     side-channel path that applies tmux options live without typing
     into the foreground PTY."""
 
-    def _fake_session(self, persistent=True, slot_id="ok", control_path=None,
-                      tmux_cmd="tmux"):
+    def _fake_session(self, persistent=True, slot_id="ok", control_path=None, tmux_cmd="tmux"):
         s = server.SSHSession.__new__(server.SSHSession)
         s.id = "fake-tmuxopts"
         s.persistent = persistent
@@ -3387,18 +3545,23 @@ class TestPushTmuxOptions(unittest.TestCase):
         try:
             s = self._fake_session(control_path=sock)
             called = {"n": 0}
+
             def fake_run(cmd, **kw):
                 called["n"] += 1
+
                 class R:
                     returncode = 0
                     stderr = b""
+
                 return R()
+
             with unittest.mock.patch.object(server.subprocess, "run", fake_run):
                 ok, err = s.push_tmux_options([])
             self.assertTrue(ok)
             self.assertEqual(called["n"], 0)
         finally:
             import shutil
+
             shutil.rmtree(tmpdir, ignore_errors=True)
 
     def test_invokes_ssh_with_chained_set_g(self):
@@ -3408,16 +3571,20 @@ class TestPushTmuxOptions(unittest.TestCase):
         try:
             s = self._fake_session(control_path=sock)
             calls = []
+
             def fake_run(cmd, **kw):
                 calls.append(cmd)
+
                 class R:
                     returncode = 0
                     stderr = b""
+
                 return R()
+
             with unittest.mock.patch.object(server.subprocess, "run", fake_run):
                 ok, err = s.push_tmux_options(
-                    [("mouse", "on"), ("set-clipboard", "off"),
-                     ("history-limit", "200000")])
+                    [("mouse", "on"), ("set-clipboard", "off"), ("history-limit", "200000")]
+                )
             self.assertTrue(ok, err)
             self.assertEqual(len(calls), 1)
             cmd = calls[0]
@@ -3431,13 +3598,15 @@ class TestPushTmuxOptions(unittest.TestCase):
             self.assertEqual(
                 remote,
                 "tmux set -g mouse on \\; set -g set-clipboard off "
-                "\\; set -g history-limit 200000")
+                "\\; set -g history-limit 200000",
+            )
             # `--` separator must precede the host so an attacker-controlled
             # _host can never be parsed as an ssh flag.
             self.assertIn("--", cmd)
             self.assertLess(cmd.index("--"), cmd.index(s._host))
         finally:
             import shutil
+
             shutil.rmtree(tmpdir, ignore_errors=True)
 
     def test_nonzero_exit_returns_error(self):
@@ -3446,17 +3615,21 @@ class TestPushTmuxOptions(unittest.TestCase):
         open(sock, "w").close()
         try:
             s = self._fake_session(control_path=sock)
+
             def fake_run(cmd, **kw):
                 class R:
                     returncode = 2
                     stderr = b"unknown option mouse"
+
                 return R()
+
             with unittest.mock.patch.object(server.subprocess, "run", fake_run):
                 ok, err = s.push_tmux_options([("mouse", "on")])
             self.assertFalse(ok)
             self.assertIn("tmux exit", err)
         finally:
             import shutil
+
             shutil.rmtree(tmpdir, ignore_errors=True)
 
     def test_timeout_returns_error(self):
@@ -3465,14 +3638,17 @@ class TestPushTmuxOptions(unittest.TestCase):
         open(sock, "w").close()
         try:
             s = self._fake_session(control_path=sock)
+
             def fake_run(cmd, **kw):
                 raise subprocess.TimeoutExpired(cmd, 10)
+
             with unittest.mock.patch.object(server.subprocess, "run", fake_run):
                 ok, err = s.push_tmux_options([("mouse", "on")])
             self.assertFalse(ok)
             self.assertIn("timeout", err)
         finally:
             import shutil
+
             shutil.rmtree(tmpdir, ignore_errors=True)
 
     def test_custom_tmux_cmd_inlined(self):
@@ -3480,22 +3656,25 @@ class TestPushTmuxOptions(unittest.TestCase):
         sock = os.path.join(tmpdir, "mux.sock")
         open(sock, "w").close()
         try:
-            s = self._fake_session(control_path=sock,
-                                   tmux_cmd="/usr/local/bin/tmux")
+            s = self._fake_session(control_path=sock, tmux_cmd="/usr/local/bin/tmux")
             calls = []
+
             def fake_run(cmd, **kw):
                 calls.append(cmd)
+
                 class R:
                     returncode = 0
                     stderr = b""
+
                 return R()
+
             with unittest.mock.patch.object(server.subprocess, "run", fake_run):
                 s.push_tmux_options([("mouse", "on")])
             # Single option case: no chaining, just one set-g.
-            self.assertEqual(
-                calls[0][-1], "/usr/local/bin/tmux set -g mouse on")
+            self.assertEqual(calls[0][-1], "/usr/local/bin/tmux set -g mouse on")
         finally:
             import shutil
+
             shutil.rmtree(tmpdir, ignore_errors=True)
 
 
@@ -3510,8 +3689,7 @@ class TestTmuxOptionsHTTPDispatch(unittest.TestCase):
         server.PORT = cls.port
         server.HOST = "127.0.0.1"
         cls.httpd = server.Server(("127.0.0.1", cls.port), server.Handler)
-        cls.thread = threading.Thread(
-            target=cls.httpd.serve_forever, daemon=True)
+        cls.thread = threading.Thread(target=cls.httpd.serve_forever, daemon=True)
         cls.thread.start()
         time.sleep(0.2)
 
@@ -3521,11 +3699,11 @@ class TestTmuxOptionsHTTPDispatch(unittest.TestCase):
         cls.httpd.server_close()
 
     def _post(self, path, body):
-        from urllib.request import urlopen, Request
-        url = "http://127.0.0.1:{}{}".format(self.port, path)
+        from urllib.request import Request, urlopen
+
+        url = f"http://127.0.0.1:{self.port}{path}"
         data = json.dumps(body).encode("utf-8")
-        req = Request(url, data=data,
-                      headers={"Content-Type": "application/json"})
+        req = Request(url, data=data, headers={"Content-Type": "application/json"})
         try:
             resp = urlopen(req, timeout=5)
             return json.loads(resp.read().decode("utf-8")), resp.getcode()
@@ -3535,28 +3713,28 @@ class TestTmuxOptionsHTTPDispatch(unittest.TestCase):
             raise
 
     def test_unknown_session_404(self):
-        body, code = self._post("/api/tmux_options",
-                                {"session_id": str(uuid.uuid4()),
-                                 "tmux_set_clipboard": True})
+        body, code = self._post(
+            "/api/tmux_options", {"session_id": str(uuid.uuid4()), "tmux_set_clipboard": True}
+        )
         self.assertEqual(code, 404)
 
     def test_invalid_session_id_404(self):
-        body, code = self._post("/api/tmux_options",
-                                {"session_id": "not-a-uuid",
-                                 "tmux_set_clipboard": True})
+        body, code = self._post(
+            "/api/tmux_options", {"session_id": "not-a-uuid", "tmux_set_clipboard": True}
+        )
         self.assertEqual(code, 404)
 
     def test_invalid_json_400(self):
-        from urllib.request import urlopen, Request
-        url = "http://127.0.0.1:{}/api/tmux_options".format(self.port)
-        req = Request(url, data=b"{bad",
-                      headers={"Content-Type": "application/json"})
+        from urllib.request import Request, urlopen
+
+        url = f"http://127.0.0.1:{self.port}/api/tmux_options"
+        req = Request(url, data=b"{bad", headers={"Content-Type": "application/json"})
         try:
             resp = urlopen(req, timeout=5)
-            body = json.loads(resp.read().decode("utf-8"))
+            resp.read()
             code = resp.getcode()
         except Exception as e:
-            body = json.loads(e.read().decode("utf-8"))
+            e.read()
             code = e.code
         self.assertEqual(code, 400)
 
@@ -3564,31 +3742,36 @@ class TestTmuxOptionsHTTPDispatch(unittest.TestCase):
         # Plant a fake session in the registry, capture push_tmux_options call.
         sid = str(uuid.uuid4())
         captured = {}
+
         class FakeSession:
             persistent = True
             slot_id = "ok"
+
             def push_tmux_options(self, opts):
                 captured["opts"] = list(opts)
                 return True, ""
+
         with server.sessions_lock:
             server.sessions[sid] = FakeSession()
         try:
-            body, code = self._post("/api/tmux_options", {
-                "session_id": sid,
-                "tmux_set_clipboard": False,
-                "tmux_history_limit": 50000,
-                # Garbage that must be dropped by validation, never passed
-                # through to the session. `tmux_mouse` lands here too —
-                # mouse is hardcoded on the server side and no longer
-                # configurable per-session.
-                "tmux_mouse": True,
-                "tmux_evil": "rm -rf /",
-                "tmux_status": "on",
-            })
+            body, code = self._post(
+                "/api/tmux_options",
+                {
+                    "session_id": sid,
+                    "tmux_set_clipboard": False,
+                    "tmux_history_limit": 50000,
+                    # Garbage that must be dropped by validation, never passed
+                    # through to the session. `tmux_mouse` lands here too —
+                    # mouse is hardcoded on the server side and no longer
+                    # configurable per-session.
+                    "tmux_mouse": True,
+                    "tmux_evil": "rm -rf /",
+                    "tmux_status": "on",
+                },
+            )
             self.assertEqual(code, 200)
             self.assertTrue(body["ok"])
-            self.assertEqual(set(body["applied"]),
-                             {"set-clipboard", "history-limit"})
+            self.assertEqual(set(body["applied"]), {"set-clipboard", "history-limit"})
             self.assertIn(("set-clipboard", "off"), captured["opts"])
             self.assertIn(("history-limit", "50000"), captured["opts"])
             self.assertEqual(len(captured["opts"]), 2)
@@ -3598,17 +3781,20 @@ class TestTmuxOptionsHTTPDispatch(unittest.TestCase):
 
     def test_session_error_propagated_as_502(self):
         sid = str(uuid.uuid4())
+
         class FakeSession:
             persistent = True
             slot_id = "ok"
+
             def push_tmux_options(self, opts):
                 return False, "control socket not ready"
+
         with server.sessions_lock:
             server.sessions[sid] = FakeSession()
         try:
-            body, code = self._post("/api/tmux_options",
-                                    {"session_id": sid,
-                                     "tmux_set_clipboard": True})
+            body, code = self._post(
+                "/api/tmux_options", {"session_id": sid, "tmux_set_clipboard": True}
+            )
             self.assertEqual(code, 502)
             self.assertIn("control socket", body["error"])
         finally:
@@ -3621,8 +3807,7 @@ class TestFinalizeUpload(unittest.TestCase):
     side-channel path that mv's an uploaded $HOME/<tmp> into the
     pane's cwd via tmux's #{pane_current_path}."""
 
-    def _fake_session(self, persistent=True, slot_id="ok",
-                      control_path=None, tmux_cmd="tmux"):
+    def _fake_session(self, persistent=True, slot_id="ok", control_path=None, tmux_cmd="tmux"):
         s = server.SSHSession.__new__(server.SSHSession)
         s.id = "fake-finalize"
         s.persistent = persistent
@@ -3664,16 +3849,19 @@ class TestFinalizeUpload(unittest.TestCase):
         try:
             s = self._fake_session(control_path=sock)
             calls = []
+
             def fake_run(cmd, **kw):
                 calls.append(cmd)
+
                 class R:
                     returncode = 0
                     stdout = b"/home/alice/work/file.txt"
                     stderr = b""
+
                 return R()
+
             with unittest.mock.patch.object(server.subprocess, "run", fake_run):
-                ok, path = s.finalize_upload(
-                    ".websh-tmp-abc", "file.txt")
+                ok, path = s.finalize_upload(".websh-tmp-abc", "file.txt")
             self.assertTrue(ok, path)
             self.assertEqual(path, "/home/alice/work/file.txt")
             self.assertEqual(len(calls), 1)
@@ -3685,10 +3873,9 @@ class TestFinalizeUpload(unittest.TestCase):
             self.assertIn("websh-ok", remote)
             # Filenames must be base64-encoded — never interpolated raw.
             import base64
-            self.assertIn(
-                base64.b64encode(b".websh-tmp-abc").decode(), remote)
-            self.assertIn(
-                base64.b64encode(b"file.txt").decode(), remote)
+
+            self.assertIn(base64.b64encode(b".websh-tmp-abc").decode(), remote)
+            self.assertIn(base64.b64encode(b"file.txt").decode(), remote)
             # `--` after rm/mv/cd protects against `-`-prefixed inputs.
             # (mv and cd both get `--`; we don't currently use rm here.)
             self.assertIn('mv -- "$HOME/$t"', remote)
@@ -3700,6 +3887,7 @@ class TestFinalizeUpload(unittest.TestCase):
             self.assertIn("ControlPath=" + sock, cmd)
         finally:
             import shutil
+
             shutil.rmtree(tmpdir, ignore_errors=True)
 
     def test_falls_back_to_home_when_tmux_unavailable(self):
@@ -3713,18 +3901,23 @@ class TestFinalizeUpload(unittest.TestCase):
         try:
             s = self._fake_session(control_path=sock)
             captured = {}
+
             def fake_run(cmd, **kw):
                 captured["remote"] = cmd[-1]
+
                 class R:
                     returncode = 0
                     stdout = b""
                     stderr = b""
+
                 return R()
+
             with unittest.mock.patch.object(server.subprocess, "run", fake_run):
                 s.finalize_upload("t", "f")
             self.assertIn('cwd="$HOME"', captured["remote"])
         finally:
             import shutil
+
             shutil.rmtree(tmpdir, ignore_errors=True)
 
     def test_nonzero_exit_returns_error(self):
@@ -3733,18 +3926,22 @@ class TestFinalizeUpload(unittest.TestCase):
         open(sock, "w").close()
         try:
             s = self._fake_session(control_path=sock)
+
             def fake_run(cmd, **kw):
                 class R:
                     returncode = 1
                     stdout = b""
                     stderr = b"mv: target not writable"
+
                 return R()
+
             with unittest.mock.patch.object(server.subprocess, "run", fake_run):
                 ok, msg = s.finalize_upload("tmp", "final.txt")
             self.assertFalse(ok)
             self.assertIn("finalize exit", msg)
         finally:
             import shutil
+
             shutil.rmtree(tmpdir, ignore_errors=True)
 
     def test_timeout_returns_error(self):
@@ -3753,14 +3950,17 @@ class TestFinalizeUpload(unittest.TestCase):
         open(sock, "w").close()
         try:
             s = self._fake_session(control_path=sock)
+
             def fake_run(cmd, **kw):
                 raise subprocess.TimeoutExpired(cmd, 15)
+
             with unittest.mock.patch.object(server.subprocess, "run", fake_run):
                 ok, msg = s.finalize_upload("tmp", "final.txt")
             self.assertFalse(ok)
             self.assertIn("timeout", msg)
         finally:
             import shutil
+
             shutil.rmtree(tmpdir, ignore_errors=True)
 
     def test_pathological_filename_stays_base64(self):
@@ -3772,24 +3972,29 @@ class TestFinalizeUpload(unittest.TestCase):
         try:
             s = self._fake_session(control_path=sock)
             captured = {}
+
             def fake_run(cmd, **kw):
                 captured["remote"] = cmd[-1]
+
                 class R:
                     returncode = 0
                     stdout = b""
                     stderr = b""
+
                 return R()
-            evil = "; rm -rf ~; echo \"\n"
+
+            evil = '; rm -rf ~; echo "\n'
             with unittest.mock.patch.object(server.subprocess, "run", fake_run):
                 s.finalize_upload(".websh-tmp-x", evil)
             # The literal string must NOT appear — only its base64.
             self.assertNotIn(evil, captured["remote"])
             self.assertNotIn("rm -rf", captured["remote"])
             import base64
-            self.assertIn(
-                base64.b64encode(evil.encode()).decode(), captured["remote"])
+
+            self.assertIn(base64.b64encode(evil.encode()).decode(), captured["remote"])
         finally:
             import shutil
+
             shutil.rmtree(tmpdir, ignore_errors=True)
 
     def test_no_extension_increment_strips_prior_suffix(self):
@@ -3804,23 +4009,28 @@ class TestFinalizeUpload(unittest.TestCase):
         try:
             s = self._fake_session(control_path=sock)
             captured = {}
+
             def fake_run(cmd, **kw):
                 captured["remote"] = cmd[-1]
+
                 class R:
                     returncode = 0
                     stdout = b""
                     stderr = b""
+
                 return R()
+
             with unittest.mock.patch.object(server.subprocess, "run", fake_run):
                 s.finalize_upload("tmp", "Makefile")
             remote = captured["remote"]
             # The fixed pattern uses ${f%(*)} to drop any prior `(n)`
             # before appending the new one.
-            self.assertIn('${f%(*)}($n)', remote)
+            self.assertIn("${f%(*)}($n)", remote)
             # The buggy pattern f="$f($n)" must not be present.
             self.assertNotIn('f="$f($n)"', remote)
         finally:
             import shutil
+
             shutil.rmtree(tmpdir, ignore_errors=True)
 
 
@@ -3855,12 +4065,16 @@ class TestRemoveRemoteTmp(unittest.TestCase):
         try:
             s = self._fake_session(control_path=sock)
             captured = {}
+
             def fake_run(cmd, **kw):
                 captured["cmd"] = cmd
+
                 class R:
                     returncode = 0
                     stderr = b""
+
                 return R()
+
             with unittest.mock.patch.object(server.subprocess, "run", fake_run):
                 ok, err = s.remove_remote_tmp(".websh-tmp-abc")
             self.assertTrue(ok, err)
@@ -3870,6 +4084,7 @@ class TestRemoveRemoteTmp(unittest.TestCase):
             self.assertIn("--", captured["cmd"])
         finally:
             import shutil
+
             shutil.rmtree(tmpdir, ignore_errors=True)
 
     def test_nonzero_exit_returns_error(self):
@@ -3878,17 +4093,21 @@ class TestRemoveRemoteTmp(unittest.TestCase):
         open(sock, "w").close()
         try:
             s = self._fake_session(control_path=sock)
+
             def fake_run(cmd, **kw):
                 class R:
                     returncode = 1
                     stderr = b""
+
                 return R()
+
             with unittest.mock.patch.object(server.subprocess, "run", fake_run):
                 ok, err = s.remove_remote_tmp(".websh-tmp-x")
             self.assertFalse(ok)
             self.assertIn("rm exit", err)
         finally:
             import shutil
+
             shutil.rmtree(tmpdir, ignore_errors=True)
 
 
@@ -3903,8 +4122,7 @@ class TestUploadFinalizeHTTPDispatch(unittest.TestCase):
         server.PORT = cls.port
         server.HOST = "127.0.0.1"
         cls.httpd = server.Server(("127.0.0.1", cls.port), server.Handler)
-        cls.thread = threading.Thread(
-            target=cls.httpd.serve_forever, daemon=True)
+        cls.thread = threading.Thread(target=cls.httpd.serve_forever, daemon=True)
         cls.thread.start()
         time.sleep(0.2)
 
@@ -3914,11 +4132,11 @@ class TestUploadFinalizeHTTPDispatch(unittest.TestCase):
         cls.httpd.server_close()
 
     def _post(self, path, body):
-        from urllib.request import urlopen, Request
-        url = "http://127.0.0.1:{}{}".format(self.port, path)
+        from urllib.request import Request, urlopen
+
+        url = f"http://127.0.0.1:{self.port}{path}"
         data = json.dumps(body).encode("utf-8")
-        req = Request(url, data=data,
-                      headers={"Content-Type": "application/json"})
+        req = Request(url, data=data, headers={"Content-Type": "application/json"})
         try:
             resp = urlopen(req, timeout=5)
             return json.loads(resp.read().decode("utf-8")), resp.getcode()
@@ -3929,64 +4147,74 @@ class TestUploadFinalizeHTTPDispatch(unittest.TestCase):
 
     # ── /api/upload_finalize ──
     def test_finalize_unknown_session_404(self):
-        body, code = self._post("/api/upload_finalize", {
-            "session_id": str(uuid.uuid4()),
-            "tmp": ".websh-tmp-x", "final": "f.txt"})
+        body, code = self._post(
+            "/api/upload_finalize",
+            {"session_id": str(uuid.uuid4()), "tmp": ".websh-tmp-x", "final": "f.txt"},
+        )
         self.assertEqual(code, 404)
 
     def test_finalize_invalid_tmp_400(self):
         # absolute path must be rejected
-        body, code = self._post("/api/upload_finalize", {
-            "session_id": str(uuid.uuid4()),
-            "tmp": "/etc/passwd", "final": "f.txt"})
+        body, code = self._post(
+            "/api/upload_finalize",
+            {"session_id": str(uuid.uuid4()), "tmp": "/etc/passwd", "final": "f.txt"},
+        )
         self.assertEqual(code, 400)
         self.assertIn("tmp", body["error"])
 
     def test_finalize_traversal_in_tmp_400(self):
-        body, code = self._post("/api/upload_finalize", {
-            "session_id": str(uuid.uuid4()),
-            "tmp": "../etc/passwd", "final": "f.txt"})
+        body, code = self._post(
+            "/api/upload_finalize",
+            {"session_id": str(uuid.uuid4()), "tmp": "../etc/passwd", "final": "f.txt"},
+        )
         self.assertEqual(code, 400)
 
     def test_finalize_nul_in_tmp_400(self):
-        body, code = self._post("/api/upload_finalize", {
-            "session_id": str(uuid.uuid4()),
-            "tmp": "ok\x00.tmp", "final": "f.txt"})
+        body, code = self._post(
+            "/api/upload_finalize",
+            {"session_id": str(uuid.uuid4()), "tmp": "ok\x00.tmp", "final": "f.txt"},
+        )
         self.assertEqual(code, 400)
 
     def test_finalize_slash_in_final_400(self):
         # final must be a basename — slashes would let the client
         # write outside the pane cwd.
-        body, code = self._post("/api/upload_finalize", {
-            "session_id": str(uuid.uuid4()),
-            "tmp": "ok.tmp", "final": "../escape.txt"})
+        body, code = self._post(
+            "/api/upload_finalize",
+            {"session_id": str(uuid.uuid4()), "tmp": "ok.tmp", "final": "../escape.txt"},
+        )
         self.assertEqual(code, 400)
         self.assertIn("final", body["error"])
 
     def test_finalize_dot_in_final_400(self):
         for f in (".", "..", ""):
-            body, code = self._post("/api/upload_finalize", {
-                "session_id": str(uuid.uuid4()),
-                "tmp": "ok.tmp", "final": f})
-            self.assertEqual(code, 400, "final=%r should reject" % f)
+            body, code = self._post(
+                "/api/upload_finalize",
+                {"session_id": str(uuid.uuid4()), "tmp": "ok.tmp", "final": f},
+            )
+            self.assertEqual(code, 400, f"final={f!r} should reject")
 
     def test_finalize_success_returns_path(self):
         sid = str(uuid.uuid4())
         captured = {}
+
         class FakeSession:
             persistent = True
             slot_id = "ok"
             last_activity = 0
+
             def finalize_upload(self, tmp, final):
                 captured["tmp"] = tmp
                 captured["final"] = final
                 return True, "/home/alice/work/" + final
+
         with server.sessions_lock:
             server.sessions[sid] = FakeSession()
         try:
-            body, code = self._post("/api/upload_finalize", {
-                "session_id": sid, "tmp": ".websh-tmp-x",
-                "final": "report.csv"})
+            body, code = self._post(
+                "/api/upload_finalize",
+                {"session_id": sid, "tmp": ".websh-tmp-x", "final": "report.csv"},
+            )
             self.assertEqual(code, 200)
             self.assertTrue(body["ok"])
             self.assertEqual(body["path"], "/home/alice/work/report.csv")
@@ -4001,17 +4229,21 @@ class TestUploadFinalizeHTTPDispatch(unittest.TestCase):
         # back to its foreground-mv path. This must NOT be a 502 — the
         # client treats 502 as a hard failure.
         sid = str(uuid.uuid4())
+
         class FakeSession:
             persistent = False
             slot_id = None
             last_activity = 0
+
             def finalize_upload(self, tmp, final):
                 return False, "non-persistent"
+
         with server.sessions_lock:
             server.sessions[sid] = FakeSession()
         try:
-            body, code = self._post("/api/upload_finalize", {
-                "session_id": sid, "tmp": "x", "final": "f"})
+            body, code = self._post(
+                "/api/upload_finalize", {"session_id": sid, "tmp": "x", "final": "f"}
+            )
             self.assertEqual(code, 200)
             self.assertFalse(body["ok"])
             self.assertTrue(body["non_persistent"])
@@ -4021,17 +4253,21 @@ class TestUploadFinalizeHTTPDispatch(unittest.TestCase):
 
     def test_finalize_session_error_502(self):
         sid = str(uuid.uuid4())
+
         class FakeSession:
             persistent = True
             slot_id = "ok"
             last_activity = 0
+
             def finalize_upload(self, tmp, final):
                 return False, "finalize exit 1: mv refused"
+
         with server.sessions_lock:
             server.sessions[sid] = FakeSession()
         try:
-            body, code = self._post("/api/upload_finalize", {
-                "session_id": sid, "tmp": "x", "final": "f"})
+            body, code = self._post(
+                "/api/upload_finalize", {"session_id": sid, "tmp": "x", "final": "f"}
+            )
             self.assertEqual(code, 502)
             self.assertIn("mv refused", body["error"])
         finally:
@@ -4040,27 +4276,32 @@ class TestUploadFinalizeHTTPDispatch(unittest.TestCase):
 
     # ── /api/upload_cancel ──
     def test_cancel_unknown_session_404(self):
-        body, code = self._post("/api/upload_cancel", {
-            "session_id": str(uuid.uuid4()), "tmp": ".websh-tmp-x"})
+        body, code = self._post(
+            "/api/upload_cancel", {"session_id": str(uuid.uuid4()), "tmp": ".websh-tmp-x"}
+        )
         self.assertEqual(code, 404)
 
     def test_cancel_invalid_tmp_400(self):
-        body, code = self._post("/api/upload_cancel", {
-            "session_id": str(uuid.uuid4()), "tmp": "/abs/path"})
+        body, code = self._post(
+            "/api/upload_cancel", {"session_id": str(uuid.uuid4()), "tmp": "/abs/path"}
+        )
         self.assertEqual(code, 400)
 
     def test_cancel_success(self):
         sid = str(uuid.uuid4())
         captured = {}
+
         class FakeSession:
             def remove_remote_tmp(self, tmp):
                 captured["tmp"] = tmp
                 return True, ""
+
         with server.sessions_lock:
             server.sessions[sid] = FakeSession()
         try:
-            body, code = self._post("/api/upload_cancel", {
-                "session_id": sid, "tmp": ".websh-tmp-abc"})
+            body, code = self._post(
+                "/api/upload_cancel", {"session_id": sid, "tmp": ".websh-tmp-abc"}
+            )
             self.assertEqual(code, 200)
             self.assertTrue(body["ok"])
             self.assertEqual(captured["tmp"], ".websh-tmp-abc")
@@ -4070,14 +4311,17 @@ class TestUploadFinalizeHTTPDispatch(unittest.TestCase):
 
     def test_cancel_session_error_502(self):
         sid = str(uuid.uuid4())
+
         class FakeSession:
             def remove_remote_tmp(self, tmp):
                 return False, "rm exit 1"
+
         with server.sessions_lock:
             server.sessions[sid] = FakeSession()
         try:
-            body, code = self._post("/api/upload_cancel", {
-                "session_id": sid, "tmp": ".websh-tmp-x"})
+            body, code = self._post(
+                "/api/upload_cancel", {"session_id": sid, "tmp": ".websh-tmp-x"}
+            )
             self.assertEqual(code, 502)
             self.assertIn("rm exit", body["error"])
         finally:
@@ -4096,8 +4340,7 @@ class TestUploadPathNULRejection(unittest.TestCase):
         server.PORT = cls.port
         server.HOST = "127.0.0.1"
         cls.httpd = server.Server(("127.0.0.1", cls.port), server.Handler)
-        cls.thread = threading.Thread(
-            target=cls.httpd.serve_forever, daemon=True)
+        cls.thread = threading.Thread(target=cls.httpd.serve_forever, daemon=True)
         cls.thread.start()
         time.sleep(0.2)
 
@@ -4107,12 +4350,11 @@ class TestUploadPathNULRejection(unittest.TestCase):
         cls.httpd.server_close()
 
     def test_nul_byte_in_path_400(self):
-        from urllib.request import urlopen, Request
+        from urllib.request import Request, urlopen
+
         # %00 in the URL-encoded path query.
-        url = "http://127.0.0.1:{}/api/upload?session_id={}&path=ok%00.tmp".format(
-            self.port, uuid.uuid4())
-        req = Request(url, data=b"hello",
-                      headers={"Content-Type": "application/octet-stream"})
+        url = f"http://127.0.0.1:{self.port}/api/upload?session_id={uuid.uuid4()}&path=ok%00.tmp"
+        req = Request(url, data=b"hello", headers={"Content-Type": "application/octet-stream"})
         try:
             resp = urlopen(req, timeout=5)
             body = json.loads(resp.read().decode("utf-8"))
@@ -4142,37 +4384,33 @@ class TestSlotIdSecurity(unittest.TestCase):
 
     def test_regex_rejects_shell_metacharacters(self):
         bad_ids = [
-            "alice; rm -rf /",     # command separator
-            "alice && id",         # command chain
-            "alice|nc host 80",    # pipe
-            "alice`whoami`",       # backtick
-            "alice$(whoami)",      # command substitution
-            "alice\nwhoami",       # newline injection
-            "alice'quote",         # single quote
-            "alice\"quote",        # double quote
-            "alice space",         # space
-            "alice/slash",         # path separator
-            "../etc/passwd",       # traversal
-            "",                    # empty
-            "x" * 65,              # too long
+            "alice; rm -rf /",  # command separator
+            "alice && id",  # command chain
+            "alice|nc host 80",  # pipe
+            "alice`whoami`",  # backtick
+            "alice$(whoami)",  # command substitution
+            "alice\nwhoami",  # newline injection
+            "alice'quote",  # single quote
+            'alice"quote',  # double quote
+            "alice space",  # space
+            "alice/slash",  # path separator
+            "../etc/passwd",  # traversal
+            "",  # empty
+            "x" * 65,  # too long
         ]
         for bad in bad_ids:
-            self.assertIsNone(
-                server._SLOT_ID_RE.match(bad),
-                "regex should reject: {!r}".format(bad))
+            self.assertIsNone(server._SLOT_ID_RE.match(bad), f"regex should reject: {bad!r}")
 
     def test_regex_accepts_realistic_slot_ids(self):
         good_ids = [
             "alice_prod-1_22_abc1",
             "deploy_example-com_2222_xyz9",
-            "a",                            # single char
-            "a" * 64,                       # max length
+            "a",  # single char
+            "a" * 64,  # max length
             "user123_host-name_42_abcd",
         ]
         for good in good_ids:
-            self.assertIsNotNone(
-                server._SLOT_ID_RE.match(good),
-                "regex should accept: {!r}".format(good))
+            self.assertIsNotNone(server._SLOT_ID_RE.match(good), f"regex should accept: {good!r}")
 
     def test_tmux_name_interpolation_is_safe(self):
         # Whatever the regex accepts must produce a tmux session name
@@ -4200,8 +4438,7 @@ class TestDisconnectTerminateFlag(unittest.TestCase):
         server._config_cache = None
         server._config_mtime = 0
         cls.httpd = server.Server(("127.0.0.1", cls.port), server.Handler)
-        cls.thread = threading.Thread(target=cls.httpd.serve_forever,
-                                      daemon=True)
+        cls.thread = threading.Thread(target=cls.httpd.serve_forever, daemon=True)
         cls.thread.start()
         time.sleep(0.2)
 
@@ -4211,6 +4448,7 @@ class TestDisconnectTerminateFlag(unittest.TestCase):
         cls.httpd.server_close()
         os.environ.pop("WEBSH_CONFIG", None)
         import shutil
+
         shutil.rmtree(cls.tmpdir)
 
     def setUp(self):
@@ -4222,11 +4460,11 @@ class TestDisconnectTerminateFlag(unittest.TestCase):
             server.sessions.clear()
 
     def _post(self, path, body):
-        from urllib.request import urlopen, Request
-        url = "http://127.0.0.1:{0}{1}".format(self.port, path)
+        from urllib.request import Request, urlopen
+
+        url = f"http://127.0.0.1:{self.port}{path}"
         data = json.dumps(body).encode("utf-8")
-        req = Request(url, data=data,
-                      headers={"Content-Type": "application/json"})
+        req = Request(url, data=data, headers={"Content-Type": "application/json"})
         try:
             resp = urlopen(req, timeout=5)
             return json.loads(resp.read().decode("utf-8")), resp.getcode()
@@ -4250,10 +4488,13 @@ class TestDisconnectTerminateFlag(unittest.TestCase):
         s.tmux_cmd = "tmux"
         s.terminate_calls = 0
         s.close_calls = 0
+
         def fake_terminate():
             s.terminate_calls += 1
+
         def fake_close():
             s.close_calls += 1
+
         s.terminate_remote_tmux = fake_terminate
         s.close = fake_close
         with server.sessions_lock:
@@ -4263,8 +4504,7 @@ class TestDisconnectTerminateFlag(unittest.TestCase):
     def test_terminate_true_calls_terminate_then_close(self):
         sid = "fake-sess-1"
         s = self._seed_fake(sid, persistent=True)
-        body, code = self._post("/api/disconnect",
-                                {"session_id": sid, "terminate": True})
+        body, code = self._post("/api/disconnect", {"session_id": sid, "terminate": True})
         self.assertEqual(code, 200)
         self.assertEqual(s.terminate_calls, 1)
         self.assertEqual(s.close_calls, 1)
@@ -4272,8 +4512,7 @@ class TestDisconnectTerminateFlag(unittest.TestCase):
     def test_terminate_false_skips_terminate(self):
         sid = "fake-sess-2"
         s = self._seed_fake(sid, persistent=True)
-        body, code = self._post("/api/disconnect",
-                                {"session_id": sid, "terminate": False})
+        body, code = self._post("/api/disconnect", {"session_id": sid, "terminate": False})
         self.assertEqual(code, 200)
         self.assertEqual(s.terminate_calls, 0)
         self.assertEqual(s.close_calls, 1)
@@ -4292,16 +4531,15 @@ class TestDisconnectTerminateFlag(unittest.TestCase):
         # is the no-op gate. This documents that contract.
         sid = "fake-sess-4"
         s = self._seed_fake(sid, persistent=False)
-        body, code = self._post("/api/disconnect",
-                                {"session_id": sid, "terminate": True})
+        body, code = self._post("/api/disconnect", {"session_id": sid, "terminate": True})
         self.assertEqual(code, 200)
         self.assertEqual(s.terminate_calls, 1)
         self.assertEqual(s.close_calls, 1)
 
     def test_unknown_session_id_is_ok(self):
-        body, code = self._post("/api/disconnect",
-                                {"session_id": "no-such-session",
-                                 "terminate": True})
+        body, code = self._post(
+            "/api/disconnect", {"session_id": "no-such-session", "terminate": True}
+        )
         self.assertEqual(code, 200)
 
 
@@ -4326,29 +4564,37 @@ class TestEndToEndPersistent(unittest.TestCase):
     def setUpClass(cls):
         cls._skip_reason = cls._probe()
         if cls._skip_reason and os.environ.get("WEBSH_E2E") == "1":
-            raise RuntimeError(
-                "WEBSH_E2E=1 set but probe failed: " + cls._skip_reason)
+            raise RuntimeError("WEBSH_E2E=1 set but probe failed: " + cls._skip_reason)
 
     @staticmethod
     def _probe():
         try:
             r = subprocess.run(
-                ["ssh",
-                 "-o", "BatchMode=yes",
-                 "-o", "ConnectTimeout=2",
-                 "-o", "StrictHostKeyChecking=no",
-                 "-o", "UserKnownHostsFile=/dev/null",
-                 "localhost", "tmux -V"],
-                stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=5)
+                [
+                    "ssh",
+                    "-o",
+                    "BatchMode=yes",
+                    "-o",
+                    "ConnectTimeout=2",
+                    "-o",
+                    "StrictHostKeyChecking=no",
+                    "-o",
+                    "UserKnownHostsFile=/dev/null",
+                    "localhost",
+                    "tmux -V",
+                ],
+                capture_output=True,
+                timeout=5,
+            )
             if r.returncode != 0:
                 return "ssh localhost tmux -V failed (rc={}): {}".format(
-                    r.returncode,
-                    r.stderr[:160].decode("latin-1", errors="replace").strip())
+                    r.returncode, r.stderr[:160].decode("latin-1", errors="replace").strip()
+                )
             if b"tmux " not in r.stdout:
                 return "tmux -V returned unexpected output"
             return None
         except (OSError, subprocess.SubprocessError) as e:
-            return "probe raised: {}".format(e)
+            return f"probe raised: {e}"
 
     def setUp(self):
         if self._skip_reason:
@@ -4356,29 +4602,39 @@ class TestEndToEndPersistent(unittest.TestCase):
 
     @staticmethod
     def _ssh_cmd(*args):
-        return ["ssh",
-                "-o", "BatchMode=yes",
-                "-o", "ConnectTimeout=2",
-                "-o", "StrictHostKeyChecking=no",
-                "-o", "UserKnownHostsFile=/dev/null",
-                "localhost"] + list(args)
+        return [
+            "ssh",
+            "-o",
+            "BatchMode=yes",
+            "-o",
+            "ConnectTimeout=2",
+            "-o",
+            "StrictHostKeyChecking=no",
+            "-o",
+            "UserKnownHostsFile=/dev/null",
+            "localhost",
+        ] + list(args)
 
     def _has_session(self, slot):
         r = subprocess.run(
             self._ssh_cmd("tmux", "has-session", "-t", "websh-" + slot),
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-            timeout=5)
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=5,
+        )
         return r.returncode == 0
 
     def _force_kill(self, slot):
         subprocess.run(
             self._ssh_cmd("tmux", "kill-session", "-t", "websh-" + slot),
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-            timeout=5)
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=5,
+        )
 
     def test_spawn_then_controlmaster_terminate(self):
         # Per-run unique label so parallel/reruns don't collide.
-        slot = "ete{}".format(str(int(time.time() * 1000))[-10:])
+        slot = f"ete{str(int(time.time() * 1000))[-10:]}"
         self.addCleanup(self._force_kill, slot)
 
         # Pre-condition: no leftover session from a previous run.
@@ -4394,7 +4650,8 @@ class TestEndToEndPersistent(unittest.TestCase):
             port=22,
             username=user,
             password="",
-            cols=80, rows=24,
+            cols=80,
+            rows=24,
             persistent=True,
             slot_id=slot,
         )
@@ -4405,22 +4662,18 @@ class TestEndToEndPersistent(unittest.TestCase):
                 if self._has_session(slot):
                     break
                 time.sleep(0.2)
-            self.assertTrue(
-                self._has_session(slot),
-                "remote tmux session never appeared")
+            self.assertTrue(self._has_session(slot), "remote tmux session never appeared")
 
             # Wait for ControlMaster socket to be ready.
             deadline = time.time() + 4
             while time.time() < deadline:
-                if (session._control_path
-                        and os.path.exists(session._control_path)):
+                if session._control_path and os.path.exists(session._control_path):
                     break
                 time.sleep(0.1)
             self.assertTrue(
-                session._control_path
-                and os.path.exists(session._control_path),
-                "ControlMaster socket never appeared at {}".format(
-                    session._control_path))
+                session._control_path and os.path.exists(session._control_path),
+                f"ControlMaster socket never appeared at {session._control_path}",
+            )
 
             # The actual test: terminate via the primary (mux) path.
             session.terminate_remote_tmux()
@@ -4428,8 +4681,8 @@ class TestEndToEndPersistent(unittest.TestCase):
             # Give the remote side a moment to reap.
             time.sleep(0.3)
             self.assertFalse(
-                self._has_session(slot),
-                "tmux session still alive after terminate_remote_tmux")
+                self._has_session(slot), "tmux session still alive after terminate_remote_tmux"
+            )
         finally:
             session.close()
 
@@ -4468,8 +4721,10 @@ class TestListDir(unittest.TestCase):
         result = unittest.mock.MagicMock()
         result.returncode = 0
         result.stdout = stdout
-        with unittest.mock.patch("os.path.exists", return_value=True), \
-             unittest.mock.patch("subprocess.run", return_value=result):
+        with (
+            unittest.mock.patch("os.path.exists", return_value=True),
+            unittest.mock.patch("subprocess.run", return_value=result),
+        ):
             entries, abs_path, err = s.list_dir("~")
         self.assertIsNone(err)
         self.assertEqual(abs_path, "/home/alice")
@@ -4485,17 +4740,20 @@ class TestListDir(unittest.TestCase):
         result = unittest.mock.MagicMock()
         result.returncode = 1
         result.stdout = b""
-        with unittest.mock.patch("os.path.exists", return_value=True), \
-             unittest.mock.patch("subprocess.run", return_value=result):
+        with (
+            unittest.mock.patch("os.path.exists", return_value=True),
+            unittest.mock.patch("subprocess.run", return_value=result),
+        ):
             entries, path, err = s.list_dir("/nonexistent")
         self.assertIsNone(entries)
         self.assertIsNotNone(err)
 
     def test_timeout_returns_error(self):
         s = self._fake_session(control_path="/tmp/fake.sock")
-        with unittest.mock.patch("os.path.exists", return_value=True), \
-             unittest.mock.patch("subprocess.run",
-                                 side_effect=subprocess.TimeoutExpired("ssh", 10)):
+        with (
+            unittest.mock.patch("os.path.exists", return_value=True),
+            unittest.mock.patch("subprocess.run", side_effect=subprocess.TimeoutExpired("ssh", 10)),
+        ):
             entries, path, err = s.list_dir("~")
         self.assertIsNone(entries)
         self.assertEqual(err, "timeout")
@@ -4514,8 +4772,10 @@ class TestListDir(unittest.TestCase):
         result = unittest.mock.MagicMock()
         result.returncode = 0
         result.stdout = stdout
-        with unittest.mock.patch("os.path.exists", return_value=True), \
-             unittest.mock.patch("subprocess.run", return_value=result):
+        with (
+            unittest.mock.patch("os.path.exists", return_value=True),
+            unittest.mock.patch("subprocess.run", return_value=result),
+        ):
             entries, _, err = s.list_dir("~")
         self.assertIsNone(err)
         names = [e["name"] for e in entries]
@@ -4529,22 +4789,26 @@ class TestListDir(unittest.TestCase):
         is the NUL-separated rows, not any specific format-string."""
         s = self._fake_session(control_path="/tmp/fake.sock")
         captured = {}
+
         def fake_run(cmd, **kw):
             captured["remote"] = cmd[-1]
             r = unittest.mock.MagicMock()
             r.returncode = 0
             r.stdout = b"PWD:/home/alice\n"
             return r
-        with unittest.mock.patch("os.path.exists", return_value=True), \
-             unittest.mock.patch("subprocess.run", side_effect=fake_run):
+
+        with (
+            unittest.mock.patch("os.path.exists", return_value=True),
+            unittest.mock.patch("subprocess.run", side_effect=fake_run),
+        ):
             s.list_dir("~")
         cmd = captured["remote"]
         # Row terminator: per-entry printf must end with \0, not \n.
-        self.assertIn(r'\t%s\0', cmd)
-        self.assertNotIn(r'\t%s\n', cmd)
+        self.assertIn(r"\t%s\0", cmd)
+        self.assertNotIn(r"\t%s\n", cmd)
         # Portability marker: the loop must NOT rely on `find -printf`
         # (BusyBox/Alpine/dash targets don't have it).
-        self.assertNotIn('-printf', cmd)
+        self.assertNotIn("-printf", cmd)
 
     def test_dirs_sorted_before_files(self):
         s = self._fake_session(control_path="/tmp/fake.sock")
@@ -4557,8 +4821,10 @@ class TestListDir(unittest.TestCase):
         result = unittest.mock.MagicMock()
         result.returncode = 0
         result.stdout = stdout
-        with unittest.mock.patch("os.path.exists", return_value=True), \
-             unittest.mock.patch("subprocess.run", return_value=result):
+        with (
+            unittest.mock.patch("os.path.exists", return_value=True),
+            unittest.mock.patch("subprocess.run", return_value=result),
+        ):
             entries, _, err = s.list_dir("~")
         self.assertIsNone(err)
         self.assertEqual(entries[0]["type"], "d")
@@ -4590,17 +4856,20 @@ class TestDownloadFile(unittest.TestCase):
     def test_returns_popen_on_success(self):
         s = self._fake_session(control_path="/tmp/fake.sock")
         fake_proc = unittest.mock.MagicMock()
-        with unittest.mock.patch("os.path.exists", return_value=True), \
-             unittest.mock.patch("subprocess.Popen", return_value=fake_proc):
+        with (
+            unittest.mock.patch("os.path.exists", return_value=True),
+            unittest.mock.patch("subprocess.Popen", return_value=fake_proc),
+        ):
             proc, err = s.download_file("/home/alice/file.txt")
         self.assertIsNone(err)
         self.assertIs(proc, fake_proc)
 
     def test_popen_exception_returns_error(self):
         s = self._fake_session(control_path="/tmp/fake.sock")
-        with unittest.mock.patch("os.path.exists", return_value=True), \
-             unittest.mock.patch("subprocess.Popen",
-                                 side_effect=OSError("no ssh")):
+        with (
+            unittest.mock.patch("os.path.exists", return_value=True),
+            unittest.mock.patch("subprocess.Popen", side_effect=OSError("no ssh")),
+        ):
             proc, err = s.download_file("/home/alice/file.txt")
         self.assertIsNone(proc)
         self.assertIn("no ssh", err)
@@ -4612,11 +4881,15 @@ class TestDownloadFile(unittest.TestCase):
         OK/ERR so stderr is discarded."""
         s = self._fake_session(control_path="/tmp/fake.sock")
         captured = {}
+
         def fake_popen(cmd, **kw):
             captured.update(kw)
             return unittest.mock.MagicMock()
-        with unittest.mock.patch("os.path.exists", return_value=True), \
-             unittest.mock.patch("subprocess.Popen", side_effect=fake_popen):
+
+        with (
+            unittest.mock.patch("os.path.exists", return_value=True),
+            unittest.mock.patch("subprocess.Popen", side_effect=fake_popen),
+        ):
             s.download_file("/home/alice/file.txt")
         self.assertEqual(captured.get("stderr"), subprocess.DEVNULL)
 
@@ -4630,8 +4903,7 @@ class TestLsHTTPDispatch(unittest.TestCase):
         server.PORT = cls.port
         server.HOST = "127.0.0.1"
         cls.httpd = server.Server(("127.0.0.1", cls.port), server.Handler)
-        cls.thread = threading.Thread(
-            target=cls.httpd.serve_forever, daemon=True)
+        cls.thread = threading.Thread(target=cls.httpd.serve_forever, daemon=True)
         cls.thread.start()
         time.sleep(0.2)
 
@@ -4642,12 +4914,13 @@ class TestLsHTTPDispatch(unittest.TestCase):
 
     def _get(self, qs):
         from urllib.request import urlopen
-        url = "http://127.0.0.1:{}/api/ls?{}".format(self.port, qs)
+
+        url = f"http://127.0.0.1:{self.port}/api/ls?{qs}"
         try:
             with urlopen(url) as resp:
                 return json.loads(resp.read())
         except Exception as e:
-            if hasattr(e, 'read'):
+            if hasattr(e, "read"):
                 return json.loads(e.read())
             raise
 
@@ -4657,8 +4930,8 @@ class TestLsHTTPDispatch(unittest.TestCase):
 
     def test_nul_in_path_400(self):
         from urllib.parse import quote
-        r = self._get("session_id={}&path={}".format(
-            str(uuid.uuid4()), quote("dir\x00bad")))
+
+        r = self._get("session_id={}&path={}".format(str(uuid.uuid4()), quote("dir\x00bad")))
         self.assertIn("error", r)
 
     def test_unknown_session_id_404(self):
@@ -4674,7 +4947,7 @@ class TestLsHTTPDispatch(unittest.TestCase):
             None,
         )
         with unittest.mock.patch.dict(server.sessions, {sid: fake_session}):
-            r = self._get("session_id={}&path=~".format(sid))
+            r = self._get(f"session_id={sid}&path=~")
         self.assertEqual(r["path"], "/home/alice")
         self.assertEqual(len(r["entries"]), 1)
         self.assertEqual(r["entries"][0]["name"], "file.txt")
@@ -4684,7 +4957,7 @@ class TestLsHTTPDispatch(unittest.TestCase):
         fake_session = unittest.mock.MagicMock()
         fake_session.list_dir.return_value = (None, None, "control socket not ready")
         with unittest.mock.patch.dict(server.sessions, {sid: fake_session}):
-            r = self._get("session_id={}".format(sid))
+            r = self._get(f"session_id={sid}")
         self.assertIn("error", r)
 
 
@@ -4697,8 +4970,7 @@ class TestDownloadHTTPDispatch(unittest.TestCase):
         server.PORT = cls.port
         server.HOST = "127.0.0.1"
         cls.httpd = server.Server(("127.0.0.1", cls.port), server.Handler)
-        cls.thread = threading.Thread(
-            target=cls.httpd.serve_forever, daemon=True)
+        cls.thread = threading.Thread(target=cls.httpd.serve_forever, daemon=True)
         cls.thread.start()
         time.sleep(0.2)
 
@@ -4708,15 +4980,16 @@ class TestDownloadHTTPDispatch(unittest.TestCase):
         cls.httpd.server_close()
 
     def _url(self, qs):
-        return "http://127.0.0.1:{}/api/download?{}".format(self.port, qs)
+        return f"http://127.0.0.1:{self.port}/api/download?{qs}"
 
     def _get_json(self, qs):
         from urllib.request import urlopen
+
         try:
             with urlopen(self._url(qs)) as resp:
                 return json.loads(resp.read())
         except Exception as e:
-            if hasattr(e, 'read'):
+            if hasattr(e, "read"):
                 return json.loads(e.read())
             raise
 
@@ -4730,26 +5003,44 @@ class TestDownloadHTTPDispatch(unittest.TestCase):
 
     def test_nul_in_path_400(self):
         from urllib.parse import quote
-        r = self._get_json("session_id={}&path={}".format(
-            str(uuid.uuid4()), quote("/home/alice/bad\x00.txt")))
+
+        r = self._get_json(
+            "session_id={}&path={}".format(str(uuid.uuid4()), quote("/home/alice/bad\x00.txt"))
+        )
         self.assertIn("error", r)
 
     def test_unknown_session_404(self):
-        r = self._get_json("session_id={}&path=/tmp/x".format(str(uuid.uuid4())))
+        r = self._get_json(f"session_id={str(uuid.uuid4())}&path=/tmp/x")
         self.assertIn("error", r)
 
     def test_file_not_found_returns_error(self):
         sid = str(uuid.uuid4())
         fake_proc = unittest.mock.MagicMock()
-        fake_proc.stdout.read.side_effect = [b"E", b"R", b"R", b"\t",
-                                              b"F", b"i", b"l", b"e",
-                                              b" ", b"n", b"o", b"t",
-                                              b" ", b"f", b"o", b"u",
-                                              b"n", b"d", b"\n"]
+        fake_proc.stdout.read.side_effect = [
+            b"E",
+            b"R",
+            b"R",
+            b"\t",
+            b"F",
+            b"i",
+            b"l",
+            b"e",
+            b" ",
+            b"n",
+            b"o",
+            b"t",
+            b" ",
+            b"f",
+            b"o",
+            b"u",
+            b"n",
+            b"d",
+            b"\n",
+        ]
         fake_session = unittest.mock.MagicMock()
         fake_session.download_file.return_value = (fake_proc, None)
         with unittest.mock.patch.dict(server.sessions, {sid: fake_session}):
-            r = self._get_json("session_id={}&path=/tmp/missing.txt".format(sid))
+            r = self._get_json(f"session_id={sid}&path=/tmp/missing.txt")
         self.assertIn("error", r)
         # Regression: ERR-header early-return path must reap the side-channel
         # ssh after kill — otherwise it lingers as a zombie. Same defect
@@ -4764,13 +5055,13 @@ class TestDownloadHTTPDispatch(unittest.TestCase):
         sid = str(uuid.uuid4())
         # Header advertises a 4 GB file.
         oversize = server.MAX_DOWNLOAD_SIZE + 1
-        header = "OK\t{}\n".format(oversize).encode()
+        header = f"OK\t{oversize}\n".encode()
         fake_proc = unittest.mock.MagicMock()
         fake_proc.stdout.read.side_effect = [bytes([b]) for b in header]
         fake_session = unittest.mock.MagicMock()
         fake_session.download_file.return_value = (fake_proc, None)
         with unittest.mock.patch.dict(server.sessions, {sid: fake_session}):
-            r = self._get_json("session_id={}&path=/tmp/huge.bin".format(sid))
+            r = self._get_json(f"session_id={sid}&path=/tmp/huge.bin")
         self.assertIn("error", r)
         self.assertIn("too large", r["error"])
         self.assertTrue(fake_proc.kill.called)
@@ -4786,44 +5077,49 @@ class TestDownloadHTTPDispatch(unittest.TestCase):
         fake_session = unittest.mock.MagicMock()
         fake_session.download_file.return_value = (fake_proc, None)
         with unittest.mock.patch.dict(server.sessions, {sid: fake_session}):
-            r = self._get_json("session_id={}&path=/tmp/x".format(sid))
+            r = self._get_json(f"session_id={sid}&path=/tmp/x")
         self.assertIn("error", r)
         self.assertTrue(fake_proc.kill.called)
         self.assertTrue(fake_proc.wait.called)
 
     def test_successful_download_streams_binary(self):
         from urllib.request import urlopen
+
         sid = str(uuid.uuid4())
         payload = b"hello world binary\x00\xff"
         # Header: "OK\t<size>\n" then payload
-        header = "OK\t{}\n".format(len(payload)).encode()
+        header = f"OK\t{len(payload)}\n".encode()
         all_bytes = header + payload
         pos = [0]
+
         def read_one(_=None):
             if pos[0] >= len(all_bytes):
                 return b""
-            b = all_bytes[pos[0]:pos[0]+1]
+            b = all_bytes[pos[0] : pos[0] + 1]
             pos[0] += 1
             return b
+
         # bulk read for the file body
         def read_bulk(n):
-            chunk = all_bytes[pos[0]:pos[0]+n]
+            chunk = all_bytes[pos[0] : pos[0] + n]
             pos[0] += len(chunk)
             return chunk
+
         fake_proc = unittest.mock.MagicMock()
         # read(1) calls consume header byte by byte; read(BUF) reads body
         fake_proc.stdout.read.side_effect = (
-            [bytes([b]) for b in header[:-1]] +  # all header bytes except \n
-            [b"\n"] +                              # \n terminates header
-            [payload, b""]                         # body then EOF
+            [bytes([b]) for b in header[:-1]]  # all header bytes except \n
+            + [b"\n"]  # \n terminates header
+            + [payload, b""]  # body then EOF
         )
         fake_session = unittest.mock.MagicMock()
         fake_session.download_file.return_value = (fake_proc, None)
         with unittest.mock.patch.dict(server.sessions, {sid: fake_session}):
-            url = self._url("session_id={}&path=/tmp/file.bin".format(sid))
+            url = self._url(f"session_id={sid}&path=/tmp/file.bin")
             with urlopen(url) as resp:
-                self.assertEqual(resp.headers.get("Content-Disposition"),
-                                 "attachment; filename*=UTF-8''file.bin")
+                self.assertEqual(
+                    resp.headers.get("Content-Disposition"), "attachment; filename*=UTF-8''file.bin"
+                )
                 body = resp.read()
         self.assertEqual(body, payload)
         # Regression: the streaming loop must stamp last_activity per chunk
@@ -4834,8 +5130,7 @@ class TestDownloadHTTPDispatch(unittest.TestCase):
         # worker thread may still be in the loop / finally block — poll for
         # the assignment to land before asserting.
         deadline = time.time() + 2.0
-        while time.time() < deadline and not isinstance(
-                fake_session.last_activity, (int, float)):
+        while time.time() < deadline and not isinstance(fake_session.last_activity, (int, float)):
             time.sleep(0.01)
         self.assertIsInstance(fake_session.last_activity, (int, float))
         self.assertGreater(fake_session.last_activity, 0)
@@ -4852,12 +5147,13 @@ class TestAccessLogEmit(unittest.TestCase):
     def tearDown(self):
         server.ACCESS_LOG_PATH = self._orig
         import shutil
+
         shutil.rmtree(self.tmpdir)
 
     def _read_lines(self):
         if not os.path.exists(self.logpath):
             return []
-        with open(self.logpath, "r", encoding="utf-8") as f:
+        with open(self.logpath, encoding="utf-8") as f:
             return [json.loads(line) for line in f if line.strip()]
 
     def test_noop_when_path_unset(self):
@@ -4868,8 +5164,9 @@ class TestAccessLogEmit(unittest.TestCase):
 
     def test_writes_one_json_line_with_required_fields(self):
         server.ACCESS_LOG_PATH = self.logpath
-        server._access_log_emit("connect", "1.2.3.4", result="ok",
-                                target_host="srv.example", sid="abc")
+        server._access_log_emit(
+            "connect", "1.2.3.4", result="ok", target_host="srv.example", sid="abc"
+        )
         recs = self._read_lines()
         self.assertEqual(len(recs), 1)
         r = recs[0]
@@ -4887,8 +5184,7 @@ class TestAccessLogEmit(unittest.TestCase):
     def test_appends_multiple_records(self):
         server.ACCESS_LOG_PATH = self.logpath
         for i in range(3):
-            server._access_log_emit("connect", "1.2.3.4",
-                                    result="rate_limited", n=i)
+            server._access_log_emit("connect", "1.2.3.4", result="rate_limited", n=i)
         recs = self._read_lines()
         self.assertEqual(len(recs), 3)
         self.assertEqual([r["n"] for r in recs], [0, 1, 2])
@@ -4909,9 +5205,9 @@ class TestAccessLogEmit(unittest.TestCase):
 
     def test_unicode_in_fields_does_not_break(self):
         server.ACCESS_LOG_PATH = self.logpath
-        server._access_log_emit("connect", "1.2.3.4",
-                                target_host="кириллица.example",
-                                target_user="бот")
+        server._access_log_emit(
+            "connect", "1.2.3.4", target_host="кириллица.example", target_user="бот"
+        )
         r = self._read_lines()[0]
         self.assertEqual(r["target_host"], "кириллица.example")
         self.assertEqual(r["target_user"], "бот")
@@ -4922,8 +5218,7 @@ class TestAccessLogEmit(unittest.TestCase):
         # log, and JSON's ensure_ascii=False does not escape them.
         server.ACCESS_LOG_PATH = self.logpath
         hostile = "\x1b[31m‮evil\x00"
-        server._access_log_emit("connect", "1.2.3.4",
-                                target_host=hostile, target_user="alice")
+        server._access_log_emit("connect", "1.2.3.4", target_host=hostile, target_user="alice")
         r = self._read_lines()[0]
         self.assertNotIn("\x1b", r["target_host"])
         self.assertNotIn("‮", r["target_host"])
@@ -4935,23 +5230,20 @@ class TestAccessLogEmit(unittest.TestCase):
     def test_target_host_truncated_to_dns_max(self):
         server.ACCESS_LOG_PATH = self.logpath
         long_host = "h" * 1000
-        server._access_log_emit("connect", "1.2.3.4",
-                                target_host=long_host, target_user="u")
+        server._access_log_emit("connect", "1.2.3.4", target_host=long_host, target_user="u")
         r = self._read_lines()[0]
         self.assertEqual(len(r["target_host"]), 253)
         self.assertTrue(all(ch == "h" for ch in r["target_host"]))
 
     def test_target_user_truncated_to_64(self):
         server.ACCESS_LOG_PATH = self.logpath
-        server._access_log_emit("connect", "1.2.3.4",
-                                target_host="h", target_user="u" * 1000)
+        server._access_log_emit("connect", "1.2.3.4", target_host="h", target_user="u" * 1000)
         r = self._read_lines()[0]
         self.assertEqual(len(r["target_user"]), 64)
 
     def test_error_truncated_to_200_codepoints(self):
         server.ACCESS_LOG_PATH = self.logpath
-        server._access_log_emit("connect", "1.2.3.4", result="error",
-                                error="X" * 1000)
+        server._access_log_emit("connect", "1.2.3.4", result="error", error="X" * 1000)
         r = self._read_lines()[0]
         self.assertEqual(len(r["error"]), 200)
 
@@ -4960,17 +5252,16 @@ class TestAccessLogEmit(unittest.TestCase):
         # "й" is 2000 bytes; the cap is 200 _codepoints_ (≈400 bytes
         # UTF-8), not 200 bytes — verifies the README's clarification.
         server.ACCESS_LOG_PATH = self.logpath
-        server._access_log_emit("connect", "1.2.3.4", result="error",
-                                error="й" * 1000)
+        server._access_log_emit("connect", "1.2.3.4", result="error", error="й" * 1000)
         r = self._read_lines()[0]
         self.assertEqual(len(r["error"]), 200)
         self.assertEqual(len(r["error"].encode("utf-8")), 400)
 
     def test_target_host_with_embedded_nul_is_sanitised(self):
         server.ACCESS_LOG_PATH = self.logpath
-        server._access_log_emit("connect", "1.2.3.4",
-                                target_host="srv\x00.example",
-                                target_user="u")
+        server._access_log_emit(
+            "connect", "1.2.3.4", target_host="srv\x00.example", target_user="u"
+        )
         r = self._read_lines()[0]
         self.assertNotIn("\x00", r["target_host"])
         self.assertEqual(r["target_host"], "srv?.example")
@@ -4981,10 +5272,8 @@ class TestAccessLogEmit(unittest.TestCase):
         # round-trips intact even when the buffered TextIOWrapper path
         # is gone. Two emits in a row must yield exactly two lines.
         server.ACCESS_LOG_PATH = self.logpath
-        server._access_log_emit("connect", "1.2.3.4", result="ok",
-                                target_host="a")
-        server._access_log_emit("connect", "1.2.3.4", result="ok",
-                                target_host="b")
+        server._access_log_emit("connect", "1.2.3.4", result="ok", target_host="a")
+        server._access_log_emit("connect", "1.2.3.4", result="ok", target_host="b")
         with open(self.logpath, "rb") as f:
             raw = f.read()
         # Each record terminates with exactly one '\n', so the byte
@@ -5029,32 +5318,24 @@ class TestSanitizeForLog(unittest.TestCase):
     def test_passthrough_for_safe_text(self):
         self.assertEqual(server._sanitize_for_log("alice", 64), "alice")
         # Cyrillic and emoji are fine — they're not in the bad set.
-        self.assertEqual(server._sanitize_for_log("кириллица", 64),
-                         "кириллица")
+        self.assertEqual(server._sanitize_for_log("кириллица", 64), "кириллица")
 
     def test_truncates_to_codepoints(self):
-        self.assertEqual(len(server._sanitize_for_log("x" * 1000, 10)),
-                         10)
+        self.assertEqual(len(server._sanitize_for_log("x" * 1000, 10)), 10)
         # Two-byte UTF-8 codepoint: cap is by codepoint, not byte.
-        self.assertEqual(len(server._sanitize_for_log("й" * 1000,
-                                                     10)),
-                         10)
+        self.assertEqual(len(server._sanitize_for_log("й" * 1000, 10)), 10)
 
     def test_replaces_c0(self):
-        self.assertEqual(server._sanitize_for_log("a\x00b\x1bc", 64),
-                         "a?b?c")
+        self.assertEqual(server._sanitize_for_log("a\x00b\x1bc", 64), "a?b?c")
 
     def test_replaces_c1_and_del(self):
         # 0x7F (DEL) and 0x80–0x9F (C1) are all bad.
-        self.assertEqual(server._sanitize_for_log("a\x7fb\x9fc", 64),
-                         "a?b?c")
+        self.assertEqual(server._sanitize_for_log("a\x7fb\x9fc", 64), "a?b?c")
 
     def test_replaces_bidi(self):
-        for cp in (0x202A, 0x202B, 0x202C, 0x202D, 0x202E,
-                   0x2066, 0x2067, 0x2068, 0x2069):
+        for cp in (0x202A, 0x202B, 0x202C, 0x202D, 0x202E, 0x2066, 0x2067, 0x2068, 0x2069):
             s = "a" + chr(cp) + "b"
-            self.assertEqual(server._sanitize_for_log(s, 64), "a?b",
-                             "U+{:04X}".format(cp))
+            self.assertEqual(server._sanitize_for_log(s, 64), "a?b", f"U+{cp:04X}")
 
     def test_coerces_non_str(self):
         self.assertEqual(server._sanitize_for_log(42, 64), "42")
@@ -5072,18 +5353,20 @@ class TestAccessLogConnectEvents(unittest.TestCase):
         cls.tmpdir = tempfile.mkdtemp()
         path = os.path.join(cls.tmpdir, "websh.json")
         with open(path, "w") as f:
-            json.dump({
-                "restrict_hosts": False,
-                "denied_hosts": ["10.0.0.0/8", "blocked.example"],
-                "connections": [],
-            }, f)
+            json.dump(
+                {
+                    "restrict_hosts": False,
+                    "denied_hosts": ["10.0.0.0/8", "blocked.example"],
+                    "connections": [],
+                },
+                f,
+            )
         os.environ["WEBSH_CONFIG"] = path
         server._config_cache = None
         server._config_mtime = 0
 
         cls.httpd = server.Server(("127.0.0.1", cls.port), server.Handler)
-        cls.thread = threading.Thread(target=cls.httpd.serve_forever,
-                                      daemon=True)
+        cls.thread = threading.Thread(target=cls.httpd.serve_forever, daemon=True)
         cls.thread.start()
         time.sleep(0.2)
 
@@ -5093,12 +5376,12 @@ class TestAccessLogConnectEvents(unittest.TestCase):
         cls.httpd.server_close()
         os.environ.pop("WEBSH_CONFIG", None)
         import shutil
+
         shutil.rmtree(cls.tmpdir)
 
     def setUp(self):
         server._rate_limits.clear()
-        self.logfile = tempfile.NamedTemporaryFile(
-            mode="w", suffix=".log", delete=False)
+        self.logfile = tempfile.NamedTemporaryFile(mode="w", suffix=".log", delete=False)
         self.logfile.close()
         self._orig_path = server.ACCESS_LOG_PATH
         server.ACCESS_LOG_PATH = self.logfile.name
@@ -5108,15 +5391,15 @@ class TestAccessLogConnectEvents(unittest.TestCase):
         os.unlink(self.logfile.name)
 
     def _read_records(self):
-        with open(self.logfile.name, "r", encoding="utf-8") as f:
+        with open(self.logfile.name, encoding="utf-8") as f:
             return [json.loads(line) for line in f if line.strip()]
 
     def _post_connect(self, body):
-        from urllib.request import urlopen, Request
-        url = "http://127.0.0.1:{}/api/connect".format(self.port)
+        from urllib.request import Request, urlopen
+
+        url = f"http://127.0.0.1:{self.port}/api/connect"
         data = json.dumps(body).encode("utf-8")
-        req = Request(url, data=data,
-                      headers={"Content-Type": "application/json"})
+        req = Request(url, data=data, headers={"Content-Type": "application/json"})
         try:
             resp = urlopen(req, timeout=5)
             return json.loads(resp.read().decode("utf-8")), resp.getcode()
@@ -5126,41 +5409,59 @@ class TestAccessLogConnectEvents(unittest.TestCase):
             raise
 
     def test_deny_blocked_emits_event(self):
-        _, code = self._post_connect({
-            "host": "10.5.6.7", "username": "u", "password": "p",
-            "cols": 80, "rows": 24,
-        })
+        _, code = self._post_connect(
+            {
+                "host": "10.5.6.7",
+                "username": "u",
+                "password": "p",
+                "cols": 80,
+                "rows": 24,
+            }
+        )
         self.assertEqual(code, 403)
         recs = self._read_records()
-        self.assertTrue(any(r["event"] == "connect" and
-                            r["result"] == "deny_blocked" and
-                            r["target_host"] == "10.5.6.7"
-                            for r in recs),
-                        "expected deny_blocked event, got {}".format(recs))
+        self.assertTrue(
+            any(
+                r["event"] == "connect"
+                and r["result"] == "deny_blocked"
+                and r["target_host"] == "10.5.6.7"
+                for r in recs
+            ),
+            f"expected deny_blocked event, got {recs}",
+        )
 
     def test_rate_limited_emits_event(self):
         # Burn the budget on this IP, then try one more.
         for _ in range(server.RATE_LIMIT_MAX):
             server._check_rate_limit("127.0.0.1")
-        _, code = self._post_connect({
-            "host": "blocked.example", "username": "u", "password": "p",
-            "cols": 80, "rows": 24,
-        })
+        _, code = self._post_connect(
+            {
+                "host": "blocked.example",
+                "username": "u",
+                "password": "p",
+                "cols": 80,
+                "rows": 24,
+            }
+        )
         self.assertEqual(code, 429)
         recs = self._read_records()
-        rl = [r for r in recs
-              if r["event"] == "connect" and r["result"] == "rate_limited"]
-        self.assertEqual(len(rl), 1, "expected one rate_limited, got {}".format(recs))
+        rl = [r for r in recs if r["event"] == "connect" and r["result"] == "rate_limited"]
+        self.assertEqual(len(rl), 1, f"expected one rate_limited, got {recs}")
 
     def test_record_format_stable_for_fail2ban(self):
         """fail2ban's filter regex matches "ip":"<HOST>" then "result":"deny_blocked"
         on a single line. Make sure the record has those keys with those exact
         names and serialised values, and that everything is on one line."""
-        _, _ = self._post_connect({
-            "host": "blocked.example", "username": "abuser",
-            "password": "p", "cols": 80, "rows": 24,
-        })
-        with open(self.logfile.name, "r", encoding="utf-8") as f:
+        _, _ = self._post_connect(
+            {
+                "host": "blocked.example",
+                "username": "abuser",
+                "password": "p",
+                "cols": 80,
+                "rows": 24,
+            }
+        )
+        with open(self.logfile.name, encoding="utf-8") as f:
             lines = f.readlines()
         self.assertGreaterEqual(len(lines), 1)
         line = lines[-1].rstrip("\n")
@@ -5177,15 +5478,16 @@ class TestAccessLogConnectEvents(unittest.TestCase):
     def _seed_cap_filler(self, count, is_background):
         """Plant `count` minimal stub sessions so the cap check trips
         without us having to actually open SSH connections."""
-        class _CapFiller(object):
+
+        class _CapFiller:
             pass
+
         seeded = []
         with server.sessions_lock:
             for i in range(count):
                 s = _CapFiller()
                 s.is_background = is_background
-                sid = "cap-fill-{}-{}".format(
-                    "bg" if is_background else "fg", i)
+                sid = "cap-fill-{}-{}".format("bg" if is_background else "fg", i)
                 server.sessions[sid] = s
                 seeded.append(sid)
         return seeded
@@ -5197,18 +5499,22 @@ class TestAccessLogConnectEvents(unittest.TestCase):
 
     def test_session_cap_foreground_emits_classification(self):
         # Force the foreground cap to bite by filling at MAX_SESSIONS.
-        seeded = self._seed_cap_filler(server.MAX_SESSIONS,
-                                       is_background=False)
+        seeded = self._seed_cap_filler(server.MAX_SESSIONS, is_background=False)
         try:
-            _, code = self._post_connect({
-                "host": "ok.example", "username": "u", "password": "p",
-                "cols": 80, "rows": 24,
-            })
+            _, code = self._post_connect(
+                {
+                    "host": "ok.example",
+                    "username": "u",
+                    "password": "p",
+                    "cols": 80,
+                    "rows": 24,
+                }
+            )
             self.assertEqual(code, 429)
             recs = self._read_records()
-            cap = [r for r in recs
-                   if r["event"] == "connect" and
-                      r["result"] == "session_cap_global"]
+            cap = [
+                r for r in recs if r["event"] == "connect" and r["result"] == "session_cap_global"
+            ]
             self.assertEqual(len(cap), 1, recs)
             self.assertEqual(cap[0]["classification"], "foreground")
             self.assertEqual(cap[0]["target_host"], "ok.example")
@@ -5216,18 +5522,23 @@ class TestAccessLogConnectEvents(unittest.TestCase):
             self._drop_seeded(seeded)
 
     def test_session_cap_background_emits_classification(self):
-        seeded = self._seed_cap_filler(server.MAX_BG_SESSIONS,
-                                       is_background=True)
+        seeded = self._seed_cap_filler(server.MAX_BG_SESSIONS, is_background=True)
         try:
-            _, code = self._post_connect({
-                "host": "ok.example", "username": "u", "password": "p",
-                "cols": 80, "rows": 24, "background": True,
-            })
+            _, code = self._post_connect(
+                {
+                    "host": "ok.example",
+                    "username": "u",
+                    "password": "p",
+                    "cols": 80,
+                    "rows": 24,
+                    "background": True,
+                }
+            )
             self.assertEqual(code, 429)
             recs = self._read_records()
-            cap = [r for r in recs
-                   if r["event"] == "connect" and
-                      r["result"] == "session_cap_global"]
+            cap = [
+                r for r in recs if r["event"] == "connect" and r["result"] == "session_cap_global"
+            ]
             self.assertEqual(len(cap), 1, recs)
             self.assertEqual(cap[0]["classification"], "background")
         finally:
@@ -5236,20 +5547,26 @@ class TestAccessLogConnectEvents(unittest.TestCase):
     def test_error_path_truncates_long_exception(self):
         """Monkeypatch SSHSession to raise a 1000-char exception; the
         emitted record must have result=error and len(error) == 200."""
-        class _BadSession(object):
+
+        class _BadSession:
             def __init__(self, **kwargs):
                 raise RuntimeError("X" * 1000)
+
         orig = server.SSHSession
         server.SSHSession = _BadSession
         try:
-            _, code = self._post_connect({
-                "host": "ok.example", "username": "u", "password": "p",
-                "cols": 80, "rows": 24,
-            })
+            _, code = self._post_connect(
+                {
+                    "host": "ok.example",
+                    "username": "u",
+                    "password": "p",
+                    "cols": 80,
+                    "rows": 24,
+                }
+            )
             self.assertEqual(code, 500)
             recs = self._read_records()
-            err = [r for r in recs
-                   if r["event"] == "connect" and r["result"] == "error"]
+            err = [r for r in recs if r["event"] == "connect" and r["result"] == "error"]
             self.assertEqual(len(err), 1, recs)
             self.assertEqual(len(err[0]["error"]), 200)
             self.assertTrue(all(ch == "X" for ch in err[0]["error"]))
@@ -5273,18 +5590,20 @@ class TestRestrictHostsDoesNotFeedScanPattern(unittest.TestCase):
         cls.tmpdir = tempfile.mkdtemp()
         path = os.path.join(cls.tmpdir, "websh.json")
         with open(path, "w") as f:
-            json.dump({
-                "restrict_hosts": True,
-                "denied_hosts": [],
-                "connections": [],
-            }, f)
+            json.dump(
+                {
+                    "restrict_hosts": True,
+                    "denied_hosts": [],
+                    "connections": [],
+                },
+                f,
+            )
         os.environ["WEBSH_CONFIG"] = path
         server._config_cache = None
         server._config_mtime = 0
 
         cls.httpd = server.Server(("127.0.0.1", cls.port), server.Handler)
-        cls.thread = threading.Thread(target=cls.httpd.serve_forever,
-                                      daemon=True)
+        cls.thread = threading.Thread(target=cls.httpd.serve_forever, daemon=True)
         cls.thread.start()
         time.sleep(0.2)
 
@@ -5294,6 +5613,7 @@ class TestRestrictHostsDoesNotFeedScanPattern(unittest.TestCase):
         cls.httpd.server_close()
         os.environ.pop("WEBSH_CONFIG", None)
         import shutil
+
         shutil.rmtree(cls.tmpdir)
 
     def setUp(self):
@@ -5311,8 +5631,7 @@ class TestRestrictHostsDoesNotFeedScanPattern(unittest.TestCase):
         server.SCAN_PATTERN_THRESHOLD = 5
         server.SCAN_PATTERN_WINDOW = 300
         server.RATE_LIMIT_MAX = 1000
-        self.logfile = tempfile.NamedTemporaryFile(
-            mode="w", suffix=".log", delete=False)
+        self.logfile = tempfile.NamedTemporaryFile(mode="w", suffix=".log", delete=False)
         self.logfile.close()
         self._orig_path = server.ACCESS_LOG_PATH
         server.ACCESS_LOG_PATH = self.logfile.name
@@ -5329,15 +5648,15 @@ class TestRestrictHostsDoesNotFeedScanPattern(unittest.TestCase):
         server._rate_limits.clear()
 
     def _read_records(self):
-        with open(self.logfile.name, "r", encoding="utf-8") as f:
+        with open(self.logfile.name, encoding="utf-8") as f:
             return [json.loads(line) for line in f if line.strip()]
 
     def _post_connect(self, body):
-        from urllib.request import urlopen, Request
-        url = "http://127.0.0.1:{}/api/connect".format(self.port)
+        from urllib.request import Request, urlopen
+
+        url = f"http://127.0.0.1:{self.port}/api/connect"
         data = json.dumps(body).encode("utf-8")
-        req = Request(url, data=data,
-                      headers={"Content-Type": "application/json"})
+        req = Request(url, data=data, headers={"Content-Type": "application/json"})
         try:
             resp = urlopen(req, timeout=5)
             return json.loads(resp.read().decode("utf-8")), resp.getcode()
@@ -5352,23 +5671,23 @@ class TestRestrictHostsDoesNotFeedScanPattern(unittest.TestCase):
         produce any scan_pattern records — restrict_hosts: true is a
         policy mismatch, not a deny-list hit."""
         for i in range(100):
-            _, code = self._post_connect({
-                "host": "host{}.example".format(i),
-                "username": "u", "password": "p",
-                "cols": 80, "rows": 24,
-            })
+            _, code = self._post_connect(
+                {
+                    "host": f"host{i}.example",
+                    "username": "u",
+                    "password": "p",
+                    "cols": 80,
+                    "rows": 24,
+                }
+            )
             self.assertEqual(code, 403)
         recs = self._read_records()
         # All 100 deny_blocked records present (operator visibility):
-        deny = [r for r in recs
-                if r["event"] == "connect" and r["result"] == "deny_blocked"]
+        deny = [r for r in recs if r["event"] == "connect" and r["result"] == "deny_blocked"]
         self.assertEqual(len(deny), 100)
         # But zero scan_pattern records — that's the whole point.
-        scan = [r for r in recs
-                if r["event"] == "connect" and r["result"] == "scan_pattern"]
-        self.assertEqual(scan, [],
-                         "restrict_hosts must not feed scan-pattern: {}"
-                         .format(scan))
+        scan = [r for r in recs if r["event"] == "connect" and r["result"] == "scan_pattern"]
+        self.assertEqual(scan, [], f"restrict_hosts must not feed scan-pattern: {scan}")
 
 
 class TestAccessLogDisconnectEvents(unittest.TestCase):
@@ -5388,8 +5707,7 @@ class TestAccessLogDisconnectEvents(unittest.TestCase):
         server._config_cache = None
         server._config_mtime = 0
         cls.httpd = server.Server(("127.0.0.1", cls.port), server.Handler)
-        cls.thread = threading.Thread(target=cls.httpd.serve_forever,
-                                      daemon=True)
+        cls.thread = threading.Thread(target=cls.httpd.serve_forever, daemon=True)
         cls.thread.start()
         time.sleep(0.2)
 
@@ -5399,13 +5717,13 @@ class TestAccessLogDisconnectEvents(unittest.TestCase):
         cls.httpd.server_close()
         os.environ.pop("WEBSH_CONFIG", None)
         import shutil
+
         shutil.rmtree(cls.tmpdir)
 
     def setUp(self):
         with server.sessions_lock:
             server.sessions.clear()
-        self.logfile = tempfile.NamedTemporaryFile(
-            mode="w", suffix=".log", delete=False)
+        self.logfile = tempfile.NamedTemporaryFile(mode="w", suffix=".log", delete=False)
         self.logfile.close()
         self._orig_path = server.ACCESS_LOG_PATH
         server.ACCESS_LOG_PATH = self.logfile.name
@@ -5417,15 +5735,15 @@ class TestAccessLogDisconnectEvents(unittest.TestCase):
             server.sessions.clear()
 
     def _read_records(self):
-        with open(self.logfile.name, "r", encoding="utf-8") as f:
+        with open(self.logfile.name, encoding="utf-8") as f:
             return [json.loads(line) for line in f if line.strip()]
 
     def _post(self, path, body):
-        from urllib.request import urlopen, Request
-        url = "http://127.0.0.1:{0}{1}".format(self.port, path)
+        from urllib.request import Request, urlopen
+
+        url = f"http://127.0.0.1:{self.port}{path}"
         data = json.dumps(body).encode("utf-8")
-        req = Request(url, data=data,
-                      headers={"Content-Type": "application/json"})
+        req = Request(url, data=data, headers={"Content-Type": "application/json"})
         try:
             resp = urlopen(req, timeout=5)
             return json.loads(resp.read().decode("utf-8")), resp.getcode()
@@ -5435,18 +5753,22 @@ class TestAccessLogDisconnectEvents(unittest.TestCase):
             raise
 
     def _seed(self, sid, host="host.example", close_raises=None):
-        class _Stub(object):
+        class _Stub:
             pass
+
         s = _Stub()
         s.host = host
         s.terminated = False
         s.closed = False
+
         def _term():
             s.terminated = True
+
         def _close():
             s.closed = True
             if close_raises is not None:
                 raise close_raises
+
         s.terminate_remote_tmux = _term
         s.close = _close
         with server.sessions_lock:
@@ -5455,9 +5777,8 @@ class TestAccessLogDisconnectEvents(unittest.TestCase):
 
     def test_disconnect_terminate_false_logs_closed(self):
         sid = "12345678-1234-1234-1234-aaaaaaaaaaaa"
-        s = self._seed(sid, host="srv.example")
-        _, code = self._post("/api/disconnect",
-                             {"session_id": sid, "terminate": False})
+        self._seed(sid, host="srv.example")
+        _, code = self._post("/api/disconnect", {"session_id": sid, "terminate": False})
         self.assertEqual(code, 200)
         recs = self._read_records()
         d = [r for r in recs if r["event"] == "disconnect"]
@@ -5471,8 +5792,7 @@ class TestAccessLogDisconnectEvents(unittest.TestCase):
     def test_disconnect_terminate_true_logs_terminated(self):
         sid = "12345678-1234-1234-1234-bbbbbbbbbbbb"
         self._seed(sid)
-        _, code = self._post("/api/disconnect",
-                             {"session_id": sid, "terminate": True})
+        _, code = self._post("/api/disconnect", {"session_id": sid, "terminate": True})
         self.assertEqual(code, 200)
         recs = self._read_records()
         d = [r for r in recs if r["event"] == "disconnect"]
@@ -5485,10 +5805,8 @@ class TestAccessLogDisconnectEvents(unittest.TestCase):
         appear, with result=close_error and `error` carrying the
         exception text (capped to 200 codepoints)."""
         sid = "12345678-1234-1234-1234-cccccccccccc"
-        self._seed(sid, host="srv.example",
-                   close_raises=RuntimeError("kaboom" * 100))
-        _, code = self._post("/api/disconnect",
-                             {"session_id": sid, "terminate": False})
+        self._seed(sid, host="srv.example", close_raises=RuntimeError("kaboom" * 100))
+        _, code = self._post("/api/disconnect", {"session_id": sid, "terminate": False})
         self.assertEqual(code, 200)
         recs = self._read_records()
         d = [r for r in recs if r["event"] == "disconnect"]
@@ -5503,9 +5821,7 @@ class TestAccessLogDisconnectEvents(unittest.TestCase):
         # No session in the table → handler is a 200-OK no-op, no
         # access-log entry. Otherwise an attacker could spam disconnect
         # with random sids and inflate the log.
-        _, code = self._post("/api/disconnect",
-                             {"session_id": "no-such",
-                              "terminate": False})
+        _, code = self._post("/api/disconnect", {"session_id": "no-such", "terminate": False})
         self.assertEqual(code, 200)
         self.assertEqual(self._read_records(), [])
 

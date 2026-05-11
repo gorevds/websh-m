@@ -43,7 +43,7 @@ API endpoints:
     GET  /api/ping        — health check
 """
 
-__version__ = '0.1.0-dev'
+__version__ = "0.1.0-dev"
 
 import base64
 import datetime
@@ -66,9 +66,9 @@ import time
 import urllib.parse
 import uuid
 from collections import OrderedDict
-from http.server import HTTPServer, BaseHTTPRequestHandler
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from socketserver import ThreadingMixIn
-from threading import Thread, Lock, Event
+from threading import Event, Lock, Thread
 
 # socket.MSG_DONTWAIT is Unix-only (Linux/BSD/macOS). On platforms that
 # don't define it (Windows, some embedded), Handler._client_gone() falls
@@ -78,11 +78,13 @@ _HAVE_MSG_DONTWAIT = hasattr(socket, "MSG_DONTWAIT")
 
 # ─── Configuration ───────────────────────────────────────────────────
 
+
 def _int_env(name, default):
     try:
         return int(os.environ.get(name, default))
     except (TypeError, ValueError):
         return int(default)
+
 
 PORT = _int_env("PORT", "8765")
 HOST = os.environ.get("HOST", "127.0.0.1")
@@ -107,8 +109,7 @@ UPLOAD_TIMEOUT = _int_env("UPLOAD_TIMEOUT", "1800")
 # Trusted proxies (comma-separated IPs) whose X-Forwarded-For header is trusted.
 # Only requests from these IPs will have their X-Forwarded-For used for rate limiting.
 _TRUSTED_PROXIES = set(
-    p.strip() for p in os.environ.get("TRUSTED_PROXIES", "127.0.0.1").split(",")
-    if p.strip()
+    p.strip() for p in os.environ.get("TRUSTED_PROXIES", "127.0.0.1").split(",") if p.strip()
 )
 
 # Limits
@@ -120,14 +121,14 @@ MIN_COLS = 10
 MIN_ROWS = 2
 
 # Timing
-CONNECT_SETTLE_TIME = 0.5     # seconds to wait after spawning SSH
-POLL_TIMEOUT = 10             # seconds to long-poll for output
-POLL_INTERVAL = 0.01          # seconds between buffer checks
-PTY_DRAIN_ROUNDS = 50         # max iterations to drain PTY on exit
-PTY_DRAIN_INTERVAL = 0.01    # seconds per drain round
-PTY_READ_SIZE = 65536         # bytes per read
-OUTPUT_BUF_MAX = 1048576      # 1 MB — truncate if exceeded
-OUTPUT_BUF_KEEP = 524288      # keep last 512 KB on truncation
+CONNECT_SETTLE_TIME = 0.5  # seconds to wait after spawning SSH
+POLL_TIMEOUT = 10  # seconds to long-poll for output
+POLL_INTERVAL = 0.01  # seconds between buffer checks
+PTY_DRAIN_ROUNDS = 50  # max iterations to drain PTY on exit
+PTY_DRAIN_INTERVAL = 0.01  # seconds per drain round
+PTY_READ_SIZE = 65536  # bytes per read
+OUTPUT_BUF_MAX = 1048576  # 1 MB — truncate if exceeded
+OUTPUT_BUF_KEEP = 524288  # keep last 512 KB on truncation
 
 # Terminal reset sequence: exit alt screen, show cursor, reset attrs, full reset
 TERM_RESET = b"\x1b[?1049l\x1b[?25h\x1b[0m\x1bc"
@@ -138,12 +139,16 @@ PASSWORD_PROMPTS = ("password:", "password for", "passcode:", "passphrase")
 # Auth-failure patterns — if we see any of these AFTER we auto-typed the
 # password, ssh rejected our attempt and we should not keep the session
 # limping in an endless retry loop.
-AUTH_FAIL_PATTERNS = ("permission denied", "authentication failed",
-                      "access denied", "too many authentication failures")
+AUTH_FAIL_PATTERNS = (
+    "permission denied",
+    "authentication failed",
+    "access denied",
+    "too many authentication failures",
+)
 
 # Rate limiting for /api/connect
-RATE_LIMIT_WINDOW = _int_env("RATE_LIMIT_WINDOW", "60")    # seconds
-RATE_LIMIT_MAX = _int_env("RATE_LIMIT_MAX", "50")          # max connect attempts per IP per window
+RATE_LIMIT_WINDOW = _int_env("RATE_LIMIT_WINDOW", "60")  # seconds
+RATE_LIMIT_MAX = _int_env("RATE_LIMIT_MAX", "50")  # max connect attempts per IP per window
 
 # Scan-pattern detection: an IP that has hit the deny-list on at least
 # SCAN_PATTERN_THRESHOLD distinct target hosts inside SCAN_PATTERN_WINDOW
@@ -157,7 +162,7 @@ SCAN_PATTERN_THRESHOLD = _int_env("SCAN_PATTERN_THRESHOLD", "0")
 SCAN_PATTERN_WINDOW = _int_env("SCAN_PATTERN_WINDOW", "300")
 
 # Session ID format
-_UUID_RE = re.compile(r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')
+_UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 
 # Persistent-session slot id (used as remote tmux session name `websh-<slot>`).
 # Restricted to characters that are safe both as tmux session names and as
@@ -172,12 +177,12 @@ _UUID_RE = re.compile(r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
 # regex's job is to keep the label safe to interpolate into the remote
 # command ("tmux new-session -A -D -s websh-<slot>") — not to stop an
 # attacker from guessing it.
-_SLOT_ID_RE = re.compile(r'^[A-Za-z0-9_-]{1,64}$')
+_SLOT_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
 # tmux invocation path / command. Covers "tmux", "/usr/local/bin/tmux",
 # "~/.local/bin/tmux". Rejects shell metacharacters so it's safe to
 # interpolate into the remote-command string without escaping.
-_TMUX_CMD_RE = re.compile(r'^[A-Za-z0-9_./~-]{1,128}$')
+_TMUX_CMD_RE = re.compile(r"^[A-Za-z0-9_./~-]{1,128}$")
 
 # ─── Persistent-session TTL watchdog ─────────────────────────────────
 #
@@ -215,9 +220,9 @@ WATCHDOG_POLL_SECONDS = max(5, _int_env("WEBSH_TMUX_WATCHDOG_POLL", "300"))
 TMUX_IDLE_TTL = max(0, _int_env("WEBSH_TMUX_IDLE_TTL", "259200"))
 
 
-def _build_remote_command(slot_id, tmux_cmd, ttl_seconds,
-                          tmux_options=None,
-                          poll_seconds=WATCHDOG_POLL_SECONDS):
+def _build_remote_command(
+    slot_id, tmux_cmd, ttl_seconds, tmux_options=None, poll_seconds=WATCHDOG_POLL_SECONDS
+):
     """Shell command sent via ssh to create-or-attach the websh-<slot>
     tmux session on the target.
 
@@ -244,16 +249,20 @@ def _build_remote_command(slot_id, tmux_cmd, ttl_seconds,
     # `\;` chains the options in the same tmux invocation, applying
     # them regardless of whether the session was newly created or
     # re-attached via -A.
-    attach = (tmux_cmd + " new-session -A -D -s " + tname
-              + ' -- "$SHELL" -l \\; set -g mouse on'
-              + ' \\; set -g status off')
+    attach = (
+        tmux_cmd
+        + " new-session -A -D -s "
+        + tname
+        + ' -- "$SHELL" -l \\; set -g mouse on'
+        + " \\; set -g status off"
+    )
     # Per-connect tmux options. Tuples are pre-validated against an
     # allow-list (see _validate_tmux_options) so direct interpolation
     # below is shell- and tmux-injection-safe. `\;` chains commands in
     # the same tmux invocation so options apply to the global server
     # state regardless of whether the session was newly created or
     # re-attached via -A.
-    for opt, val in (tmux_options or ()):
+    for opt, val in tmux_options or ():
         attach += " \\; set -g " + opt + " " + val
     if ttl_seconds <= 0:
         return "exec " + attach
@@ -267,19 +276,32 @@ def _build_remote_command(slot_id, tmux_cmd, ttl_seconds,
     body = (
         "echo $$ > " + pidfile + "; "
         'trap "rm -f ' + pidfile + " " + seenfile + '" EXIT; '
-        "while sleep " + str(poll_seconds) + "; do "
-          + tmux_cmd + " has-session -t " + tname + " 2>/dev/null || exit; "
-          "info=$(" + tmux_cmd + " display -p -t " + tname
-              + ' "#{session_attached} #{session_last_attached}" '
-              "2>/dev/null) || exit; "
-          "att=${info%% *}; last=${info##* }; "
-          'if [ "$att" != 0 ]; then date +%s > ' + seenfile + "; continue; fi; "
-          "seen=$(cat " + seenfile + " 2>/dev/null || echo 0); "
-          '[ "$seen" -gt "$last" ] && last=$seen; '
-          "now=$(date +%s); "
-          "[ $((now - last)) -ge " + str(ttl_seconds) + " ] && { "
-            + tmux_cmd + " kill-session -t " + tname + "; exit; "
-          "}; "
+        "while sleep "
+        + str(poll_seconds)
+        + "; do "
+        + tmux_cmd
+        + " has-session -t "
+        + tname
+        + " 2>/dev/null || exit; "
+        "info=$("
+        + tmux_cmd
+        + " display -p -t "
+        + tname
+        + ' "#{session_attached} #{session_last_attached}" '
+        "2>/dev/null) || exit; "
+        "att=${info%% *}; last=${info##* }; "
+        'if [ "$att" != 0 ]; then date +%s > ' + seenfile + "; continue; fi; "
+        "seen=$(cat " + seenfile + " 2>/dev/null || echo 0); "
+        '[ "$seen" -gt "$last" ] && last=$seen; '
+        "now=$(date +%s); "
+        "[ $((now - last)) -ge "
+        + str(ttl_seconds)
+        + " ] && { "
+        + tmux_cmd
+        + " kill-session -t "
+        + tname
+        + "; exit; "
+        "}; "
         "done"
     )
 
@@ -292,7 +314,7 @@ def _build_remote_command(slot_id, tmux_cmd, ttl_seconds,
     return (
         "date +%s > " + seenfile + "\n"
         "{ [ -f " + pidfile + " ] && "
-          'kill -0 "$(cat ' + pidfile + ' 2>/dev/null)" 2>/dev/null; } || '
+        'kill -0 "$(cat ' + pidfile + ' 2>/dev/null)" 2>/dev/null; } || '
         "nohup sh -c '" + body + "' >/dev/null 2>&1 </dev/null &\n"
         "exec " + attach
     )
@@ -331,6 +353,7 @@ def _validate_tmux_options(body):
             out.append((opt, str(iv)))
     return out
 
+
 # Static file serving (Python-only mode, without PHP proxy)
 _SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 _STATIC_FILES = {
@@ -346,7 +369,7 @@ _STATIC_FILES = {
 
 def _log(level, msg):
     ts = datetime.datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
-    sys.stderr.write("{} [{}] {}\n".format(ts, level, msg))
+    sys.stderr.write(f"{ts} [{level}] {msg}\n")
 
 
 # ─── Access log ─────────────────────────────────────────────────────
@@ -366,6 +389,7 @@ def _log(level, msg):
 # or per-syscall partial-write quirks), every attacker-controlled string
 # field is hard-capped before serialisation, which keeps the final JSON
 # line safely under any reasonable single-write limit.
+
 
 def _resolve_log_path(raw):
     """Normalise the WEBSH_ACCESS_LOG value at module load.
@@ -389,9 +413,9 @@ ACCESS_LOG_PATH = _resolve_log_path(os.environ.get("WEBSH_ACCESS_LOG"))
 # always fits in one os.write(2), and ② operators who `cat` the log
 # don't get hosed by a megabyte of attacker payload.
 _LOG_FIELD_CAPS = {
-    "target_host": 253,    # DNS hostname max
-    "target_user": 64,     # POSIX login name typical
-    "sid": 36,             # UUID4
+    "target_host": 253,  # DNS hostname max
+    "target_user": 64,  # POSIX login name typical
+    "sid": 36,  # UUID4
     "error": 200,
     "result": 32,
     "event": 32,
@@ -406,10 +430,9 @@ _DEFAULT_FIELD_CAP = 256
 # value could land raw escape sequences into a log an operator may
 # later view in a terminal.
 _LOG_BAD_CODEPOINTS = (
-    set(range(0x00, 0x20)) |
-    set(range(0x7F, 0xA0)) |
-    {0x202A, 0x202B, 0x202C, 0x202D, 0x202E,
-     0x2066, 0x2067, 0x2068, 0x2069}
+    set(range(0x00, 0x20))
+    | set(range(0x7F, 0xA0))
+    | {0x202A, 0x202B, 0x202C, 0x202D, 0x202E, 0x2066, 0x2067, 0x2068, 0x2069}
 )
 
 
@@ -426,8 +449,7 @@ def _sanitize_for_log(value, max_len):
         value = value[:max_len]
     if not any(ord(ch) in _LOG_BAD_CODEPOINTS for ch in value):
         return value
-    return "".join("?" if ord(ch) in _LOG_BAD_CODEPOINTS else ch
-                   for ch in value)
+    return "".join("?" if ord(ch) in _LOG_BAD_CODEPOINTS else ch for ch in value)
 
 
 def _access_log_emit(event, ip, **fields):
@@ -439,8 +461,7 @@ def _access_log_emit(event, ip, **fields):
     if not ACCESS_LOG_PATH:
         return
     record = {
-        "ts": datetime.datetime.now(datetime.timezone.utc).strftime(
-            "%Y-%m-%dT%H:%M:%S.%fZ"),
+        "ts": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
         "event": _sanitize_for_log(event, _LOG_FIELD_CAPS["event"]),
         "ip": _sanitize_for_log(ip or "", _DEFAULT_FIELD_CAP),
     }
@@ -456,14 +477,13 @@ def _access_log_emit(event, ip, **fields):
         # offset and commits the buffer atomically against other
         # O_APPEND writers on Linux, so concurrent emits cannot
         # interleave bytes within one record.
-        fd = os.open(ACCESS_LOG_PATH,
-                     os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+        fd = os.open(ACCESS_LOG_PATH, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
         try:
             os.write(fd, (line + "\n").encode("utf-8"))
         finally:
             os.close(fd)
     except OSError as e:
-        _log("WARN", "access log write failed: {}".format(e))
+        _log("WARN", f"access log write failed: {e}")
 
 
 # ─── Rate limiting ──────────────────────────────────────────────────
@@ -573,11 +593,10 @@ def _per_ip_session_count(ip):
     """
     if not ip:
         return 0
-    return sum(1 for s in sessions.values()
-               if getattr(s, "client_ip", None) == ip)
+    return sum(1 for s in sessions.values() if getattr(s, "client_ip", None) == ip)
 
 
-class _SessionPlaceholder(object):
+class _SessionPlaceholder:
     """Reserved slot in the `sessions` registry while `_connect` spawns ssh.
 
     `_connect` runs the per-IP / global session-count gates inside
@@ -621,10 +640,13 @@ class _SessionPlaceholder(object):
 
 _config_cache = None
 _config_mtime = 0
-_CONFIG_EMPTY = {"connections": [], "restrict_hosts": False,
-                 "isolate_storage": False,
-                 "denied_host_set": frozenset(),
-                 "denied_net_list": ()}
+_CONFIG_EMPTY = {
+    "connections": [],
+    "restrict_hosts": False,
+    "isolate_storage": False,
+    "denied_host_set": frozenset(),
+    "denied_net_list": (),
+}
 
 
 def _normalize_user_list(value):
@@ -707,7 +729,7 @@ def _resolve_host_ips(host):
     seen = set()
     for info in infos:
         addr = info[4][0]
-        if "%" in addr:           # strip scope id from link-local IPv6
+        if "%" in addr:  # strip scope id from link-local IPv6
             addr = addr.split("%", 1)[0]
         if addr in seen:
             continue
@@ -750,8 +772,7 @@ def _is_denied_host(host):
     for ip in _resolve_host_ips(h):
         for net in net_list:
             if ip in net:
-                return True, "{} resolves to {} which is in denied range {}".format(
-                    host, ip, net)
+                return True, f"{host} resolves to {ip} which is in denied range {net}"
     return False, None
 
 
@@ -775,7 +796,7 @@ def load_config():
         mtime = os.path.getmtime(path)
         if _config_cache is not None and mtime == _config_mtime:
             return _config_cache
-        with open(path, "r") as f:
+        with open(path) as f:
             cfg = json.load(f)
         conns = cfg.get("connections", [])
         for c in conns:
@@ -788,8 +809,7 @@ def load_config():
             c["allowed_users"] = _normalize_user_list(c.get("allowed_users"))
             c["denied_users"] = _normalize_user_list(c.get("denied_users"))
 
-        denied_host_set, denied_net_list = _parse_denied_hosts(
-            cfg.get("denied_hosts"))
+        denied_host_set, denied_net_list = _parse_denied_hosts(cfg.get("denied_hosts"))
         result = {
             "connections": conns,
             "restrict_hosts": bool(cfg.get("restrict_hosts", False)),
@@ -801,7 +821,7 @@ def load_config():
         _config_mtime = mtime
         return result
     except Exception as e:
-        _log("WARN", "failed to load config: {}".format(e))
+        _log("WARN", f"failed to load config: {e}")
         return _CONFIG_EMPTY
 
 
@@ -864,7 +884,7 @@ def is_host_allowed(host, port, username):
         return False
     denied, reason = _is_denied_host(host)
     if denied:
-        _log("INFO", "deny-list block: host={} reason={}".format(host, reason))
+        _log("INFO", f"deny-list block: host={host} reason={reason}")
         return False
     return True
 
@@ -890,6 +910,7 @@ def check_prompt_user(entry, username):
 
 # ─── Validation ──────────────────────────────────────────────────────
 
+
 def clamp(value, lo, hi, default):
     """Parse int and clamp to range. Returns default on failure."""
     try:
@@ -905,7 +926,7 @@ sessions = OrderedDict()
 sessions_lock = Lock()
 
 
-class SSHSession(object):
+class SSHSession:
     """Manages a single SSH connection via PTY subprocess."""
 
     # ── Init / spawn ────────────────────────────────────────────────
@@ -921,10 +942,24 @@ class SSHSession(object):
     # swallowing OSError/ValueError from a stale fd via broad try/except.
     master_fd = -1
 
-    def __init__(self, session_id, host, port, username, password, cols, rows,
-                 key=None, ssh_options=None, is_background=False,
-                 persistent=False, slot_id=None, tmux_cmd="tmux",
-                 tmux_options=None, client_ip=None):
+    def __init__(
+        self,
+        session_id,
+        host,
+        port,
+        username,
+        password,
+        cols,
+        rows,
+        key=None,
+        ssh_options=None,
+        is_background=False,
+        persistent=False,
+        slot_id=None,
+        tmux_cmd="tmux",
+        tmux_options=None,
+        client_ip=None,
+    ):
         self.id = session_id
         # Source IP that opened this session — kept here only so the
         # MAX_SESSIONS_PER_IP gate can iterate the registry and count.
@@ -988,8 +1023,8 @@ class SSHSession(object):
         # tmux kill-session in persistent sessions and for binary
         # file uploads (cat > $HOME/...) without PTY overhead.
         self._control_path = os.path.join(
-            tempfile.gettempdir(),
-            "websh-mux-{}.sock".format(self.id.replace("-", "")[:16]))
+            tempfile.gettempdir(), "websh-mux-{}.sock".format(self.id.replace("-", "")[:16])
+        )
 
         if key:
             self._key_file = self._write_key(key)
@@ -998,7 +1033,6 @@ class SSHSession(object):
 
         self._reader = Thread(target=self._read_loop, daemon=True)
         self._reader.start()
-
 
     @staticmethod
     def _write_key(key_data):
@@ -1021,17 +1055,25 @@ class SSHSession(object):
 
         ssh_cmd = [
             "ssh",
-            "-o", "StrictHostKeyChecking=no",
-            "-o", "UserKnownHostsFile=/dev/null",
-            "-o", "ConnectTimeout=10",
-            "-o", "ServerAliveInterval=15",
-            "-o", "ServerAliveCountMax=3",
+            "-o",
+            "StrictHostKeyChecking=no",
+            "-o",
+            "UserKnownHostsFile=/dev/null",
+            "-o",
+            "ConnectTimeout=10",
+            "-o",
+            "ServerAliveInterval=15",
+            "-o",
+            "ServerAliveCountMax=3",
             # Cap password retries at one — on rejection ssh exits 255
             # cleanly instead of looping on the PTY, giving us a
             # locale-proof primary auth-failure signal.
-            "-o", "NumberOfPasswordPrompts=1",
-            "-p", str(port),
-            "-l", username,
+            "-o",
+            "NumberOfPasswordPrompts=1",
+            "-p",
+            str(port),
+            "-l",
+            username,
         ]
 
         # ControlMaster on every session: the master ssh owns this socket,
@@ -1041,11 +1083,16 @@ class SSHSession(object):
         # socket lifetime to the master so no orphaned masters survive.
         # Placed before user ssh_options so our values win (ssh uses
         # first-wins semantics for -o).
-        ssh_cmd.extend([
-            "-o", "ControlMaster=auto",
-            "-o", "ControlPath=" + self._control_path,
-            "-o", "ControlPersist=no",
-        ])
+        ssh_cmd.extend(
+            [
+                "-o",
+                "ControlMaster=auto",
+                "-o",
+                "ControlPath=" + self._control_path,
+                "-o",
+                "ControlPersist=no",
+            ]
+        )
         if self.persistent:
             # Force remote TTY allocation — required when ssh has a trailing
             # remote command (default is no TTY, but tmux needs one).
@@ -1056,7 +1103,7 @@ class SSHSession(object):
 
         # Per-connection SSH options from config
         for k, v in self._ssh_options.items():
-            ssh_cmd.extend(["-o", "{}={}".format(k, v)])
+            ssh_cmd.extend(["-o", f"{k}={v}"])
 
         ssh_cmd.append("--")
         ssh_cmd.append(host)
@@ -1067,9 +1114,11 @@ class SSHSession(object):
             # When TMUX_IDLE_TTL > 0 the remote command also spawns a
             # watchdog that reaps the session after TTL seconds idle.
             # slot_id + tmux_cmd are validated so no escaping needed.
-            ssh_cmd.append(_build_remote_command(
-                self.slot_id, self.tmux_cmd, TMUX_IDLE_TTL,
-                tmux_options=self._tmux_options))
+            ssh_cmd.append(
+                _build_remote_command(
+                    self.slot_id, self.tmux_cmd, TMUX_IDLE_TTL, tmux_options=self._tmux_options
+                )
+            )
 
         pid, fd = pty.fork()
         if pid == 0:
@@ -1093,7 +1142,8 @@ class SSHSession(object):
             return
         try:
             fcntl.ioctl(
-                self.master_fd, termios.TIOCSWINSZ,
+                self.master_fd,
+                termios.TIOCSWINSZ,
                 struct.pack("HHHH", rows, cols, 0, 0),
             )
         except (OSError, ValueError):
@@ -1139,13 +1189,17 @@ class SSHSession(object):
                         if any(p in text for p in PASSWORD_PROMPTS):
                             time.sleep(0.1)
                             try:
-                                os.write(self.master_fd,
-                                         (self._password + "\n").encode())
+                                os.write(self.master_fd, (self._password + "\n").encode())
                             except OSError:
                                 break
-                            _log("INFO", "session {} auto-typed password ({} chars){}".format(
-                                self.id, len(self._password),
-                                " [bg]" if self.is_background else ""))
+                            _log(
+                                "INFO",
+                                "session {} auto-typed password ({} chars){}".format(
+                                    self.id,
+                                    len(self._password),
+                                    " [bg]" if self.is_background else "",
+                                ),
+                            )
                             self._password_sent = True
                             self._password = None
                             self._pw_buf = b""
@@ -1158,29 +1212,34 @@ class SSHSession(object):
                     # We also treat a *second* "password:" prompt as a
                     # rejection signal — some targets phrase the failure
                     # differently and the second prompt is unambiguous.
-                    elif (self._password_sent and not self.auth_failed
-                          and self._auth_bytes_seen < 4096):
+                    elif (
+                        self._password_sent
+                        and not self.auth_failed
+                        and self._auth_bytes_seen < 4096
+                    ):
                         self._auth_bytes_seen += len(data)
                         self._auth_buf += data
                         if len(self._auth_buf) > 512:
                             self._auth_buf = self._auth_buf[-512:]
-                        atext = self._auth_buf.decode(
-                            "latin-1", errors="replace").lower()
-                        fail = (any(p in atext for p in AUTH_FAIL_PATTERNS)
-                                or any(p in atext for p in PASSWORD_PROMPTS))
+                        atext = self._auth_buf.decode("latin-1", errors="replace").lower()
+                        fail = any(p in atext for p in AUTH_FAIL_PATTERNS) or any(
+                            p in atext for p in PASSWORD_PROMPTS
+                        )
                         if fail:
                             self.auth_failed = True
-                            _log("INFO", "session {} auth failed{}".format(
-                                self.id,
-                                " [bg]" if self.is_background else ""))
+                            _log(
+                                "INFO",
+                                "session {} auth failed{}".format(
+                                    self.id, " [bg]" if self.is_background else ""
+                                ),
+                            )
                             # Append this final chunk so the client sees
                             # *why* (the rejection message + the re-prompt)
                             # before we tear down.
                             with self.buf_lock:
                                 self.output_buf += data
                                 if len(self.output_buf) > OUTPUT_BUF_MAX:
-                                    self.output_buf = (
-                                        self.output_buf[-OUTPUT_BUF_KEEP:])
+                                    self.output_buf = self.output_buf[-OUTPUT_BUF_KEEP:]
                             self._signal()
                             self._auth_buf = b""
                             try:
@@ -1209,8 +1268,7 @@ class SSHSession(object):
             # or ValueError; anything else is a real bug we shouldn't hide.
             try:
                 for _ in range(PTY_DRAIN_ROUNDS):
-                    r, _, _ = select.select(
-                        [self.master_fd], [], [], PTY_DRAIN_INTERVAL)
+                    r, _, _ = select.select([self.master_fd], [], [], PTY_DRAIN_INTERVAL)
                     if r:
                         leftover = os.read(self.master_fd, PTY_READ_SIZE)
                         if leftover:
@@ -1232,18 +1290,22 @@ class SSHSession(object):
             # is locale-proof, catches key-only auth rejection (which
             # never reaches a "password:" prompt), and is impossible to
             # miss on slow or chatty targets.
-            if (not self.auth_failed
-                    and self._exit_status is not None
-                    and os.WIFEXITED(self._exit_status)
-                    and os.WEXITSTATUS(self._exit_status) == 255):
+            if (
+                not self.auth_failed
+                and self._exit_status is not None
+                and os.WIFEXITED(self._exit_status)
+                and os.WEXITSTATUS(self._exit_status) == 255
+            ):
                 with self.buf_lock:
-                    tail = self.output_buf[-2048:].decode(
-                        "latin-1", errors="replace").lower()
+                    tail = self.output_buf[-2048:].decode("latin-1", errors="replace").lower()
                 if any(p in tail for p in AUTH_FAIL_PATTERNS):
                     self.auth_failed = True
-                    _log("INFO", "session {} auth failed (exit 255){}".format(
-                        self.id,
-                        " [bg]" if self.is_background else ""))
+                    _log(
+                        "INFO",
+                        "session {} auth failed (exit 255){}".format(
+                            self.id, " [bg]" if self.is_background else ""
+                        ),
+                    )
 
             # Append terminal reset so the frontend restores normal screen
             with self.buf_lock:
@@ -1422,25 +1484,39 @@ class SSHSession(object):
         target_name = "websh-" + self.slot_id
 
         # Primary: ControlMaster side-channel.
-        if (self._control_path and os.path.exists(self._control_path)
-                and self._host and self._username):
+        if (
+            self._control_path
+            and os.path.exists(self._control_path)
+            and self._host
+            and self._username
+        ):
             try:
                 result = subprocess.run(
-                    ["ssh",
-                     "-o", "ControlPath=" + self._control_path,
-                     "-o", "BatchMode=yes",
-                     "-o", "ConnectTimeout=3",
-                     "-p", str(self._port),
-                     "-l", self._username,
-                     "--", self._host,
-                     self.tmux_cmd, "kill-session", "-t", target_name],
+                    [
+                        "ssh",
+                        "-o",
+                        "ControlPath=" + self._control_path,
+                        "-o",
+                        "BatchMode=yes",
+                        "-o",
+                        "ConnectTimeout=3",
+                        "-p",
+                        str(self._port),
+                        "-l",
+                        self._username,
+                        "--",
+                        self._host,
+                        self.tmux_cmd,
+                        "kill-session",
+                        "-t",
+                        target_name,
+                    ],
                     stdout=subprocess.DEVNULL,
                     stderr=subprocess.DEVNULL,
                     timeout=5,
                 )
                 if result.returncode == 0:
-                    _log("INFO", "session {} tmux kill-session {} via mux ok"
-                         .format(self.id, target_name))
+                    _log("INFO", f"session {self.id} tmux kill-session {target_name} via mux ok")
                     return
             except (OSError, subprocess.SubprocessError):
                 pass
@@ -1453,8 +1529,7 @@ class SSHSession(object):
             os.write(self.master_fd, b"\x02:kill-session -t " + target + b"\r")
             time.sleep(0.4)
             if self.alive:
-                os.write(self.master_fd,
-                         b"\x03tmux kill-session -t " + target + b"\r")
+                os.write(self.master_fd, b"\x03tmux kill-session -t " + target + b"\r")
                 time.sleep(0.4)
         except OSError:
             # The fd may close between alive=True and our write (PTY
@@ -1475,23 +1550,27 @@ class SSHSession(object):
         # tmux_cmd and slot_id are pre-validated regex-restricted strings,
         # safe to inline.
         tname = "websh-" + self.slot_id
-        remote_cmd = (self.tmux_cmd + " capture-pane -p -J -S - -t " + tname)
+        remote_cmd = self.tmux_cmd + " capture-pane -p -J -S - -t " + tname
         ssh_cmd = [
-            "ssh", "-T",
-            "-o", "BatchMode=yes",
-            "-o", "ControlPath=" + self._control_path,
-            "--", self._host, remote_cmd,
+            "ssh",
+            "-T",
+            "-o",
+            "BatchMode=yes",
+            "-o",
+            "ControlPath=" + self._control_path,
+            "--",
+            self._host,
+            remote_cmd,
         ]
         try:
-            proc = subprocess.run(
-                ssh_cmd, capture_output=True, timeout=30)
+            proc = subprocess.run(ssh_cmd, capture_output=True, timeout=30)
         except subprocess.TimeoutExpired:
             return None, "tmux capture timeout"
         except Exception as e:
             return None, "ssh error: " + str(e)
         if proc.returncode != 0:
             err = proc.stderr.decode("utf-8", "replace").strip()[:300]
-            return None, "tmux exit %d: %s" % (proc.returncode, err)
+            return None, f"tmux exit {proc.returncode:d}: {err}"
         return proc.stdout, None
 
     def push_tmux_options(self, options):
@@ -1515,27 +1594,30 @@ class SSHSession(object):
         parts = ["set -g " + opt + " " + val for opt, val in options]
         remote_cmd = self.tmux_cmd + " " + " \\; ".join(parts)
         ssh_cmd = [
-            "ssh", "-T",
-            "-o", "BatchMode=yes",
-            "-o", "ControlPath=" + self._control_path,
-            "--", self._host, remote_cmd,
+            "ssh",
+            "-T",
+            "-o",
+            "BatchMode=yes",
+            "-o",
+            "ControlPath=" + self._control_path,
+            "--",
+            self._host,
+            remote_cmd,
         ]
         try:
-            proc = subprocess.run(
-                ssh_cmd, capture_output=True, timeout=10)
+            proc = subprocess.run(ssh_cmd, capture_output=True, timeout=10)
         except subprocess.TimeoutExpired:
             return False, "tmux set timeout"
         except Exception as e:
             return False, "ssh error: " + str(e)
         if proc.returncode != 0:
             err = proc.stderr.decode("utf-8", "replace").strip()[:300]
-            return False, "tmux exit %d: %s" % (proc.returncode, err)
+            return False, f"tmux exit {proc.returncode:d}: {err}"
         return True, ""
 
     # ── File transfer (ControlMaster side-channel) ──────────────────
 
-    def upload_file(self, rel_path, body_stream, length,
-                    timeout=UPLOAD_TIMEOUT):
+    def upload_file(self, rel_path, body_stream, length, timeout=UPLOAD_TIMEOUT):
         """Stream `length` bytes from body_stream into $HOME/<rel_path> on the
         remote host, riding on the existing ControlMaster channel — so no
         re-auth and no PTY overhead. Returns (ok, error)."""
@@ -1547,18 +1629,19 @@ class SSHSession(object):
         # rel_path is base64-encoded and decoded inside the remote shell so
         # it can never be parsed as shell metacharacters even if we got it
         # wrong upstream.
-        b64name = base64.b64encode(
-            rel_path.encode("utf-8")).decode("ascii")
-        remote_cmd = (
-            'n="$(printf %s ' + b64name + ' | base64 -d)" && '
-            'cat > "$HOME/$n"'
-        )
+        b64name = base64.b64encode(rel_path.encode("utf-8")).decode("ascii")
+        remote_cmd = 'n="$(printf %s ' + b64name + ' | base64 -d)" && ' 'cat > "$HOME/$n"'
 
         ssh_cmd = [
-            "ssh", "-T",
-            "-o", "BatchMode=yes",
-            "-o", "ControlPath=" + self._control_path,
-            "--", self._host, remote_cmd,
+            "ssh",
+            "-T",
+            "-o",
+            "BatchMode=yes",
+            "-o",
+            "ControlPath=" + self._control_path,
+            "--",
+            self._host,
+            remote_cmd,
         ]
         proc = subprocess.Popen(
             ssh_cmd,
@@ -1573,7 +1656,7 @@ class SSHSession(object):
         try:
             while remaining > 0:
                 if time.time() > deadline:
-                    raise IOError("upload timeout")
+                    raise OSError("upload timeout")
                 chunk = body_stream.read(min(BUF, remaining))
                 if not chunk:
                     break
@@ -1618,7 +1701,7 @@ class SSHSession(object):
             except Exception:
                 pass
             msg = err.decode("utf-8", "replace").strip()[:300]
-            return False, "ssh exit %d: %s" % (proc.returncode, msg)
+            return False, f"ssh exit {proc.returncode:d}: {msg}"
         if remaining > 0:
             return False, "client sent fewer bytes than Content-Length"
         return True, ""
@@ -1657,28 +1740,36 @@ class SSHSession(object):
         #   6. echo the resolved absolute path so the API caller can
         #      surface it to the user
         remote_cmd = (
-            't=$(printf %s ' + b_tmp + ' | base64 -d); '
-            'f=$(printf %s ' + b_final + ' | base64 -d); '
-            'cwd=$(' + self.tmux_cmd + ' display -p -t ' + target +
-                ' "#{pane_current_path}" 2>/dev/null); '
+            "t=$(printf %s " + b_tmp + " | base64 -d); "
+            "f=$(printf %s " + b_final + " | base64 -d); "
+            "cwd=$("
+            + self.tmux_cmd
+            + " display -p -t "
+            + target
+            + ' "#{pane_current_path}" 2>/dev/null); '
             '[ -n "$cwd" ] || cwd="$HOME"; '
             'cd -- "$cwd" || exit 1; '
             'b="${f%.*}"; e="${f##*.}"; '
             'if [ "$b.$e" = "$f" ]; then '
-                'n=1; while [ -e "$f" ]; do f="$b($n).$e"; n=$((n+1)); done; '
-            'else '
-                # Strip any prior "(n)" before appending the next one so
-                # repeated collisions on an extension-less name produce
-                # name(1), name(2), name(3) — not name(1)(2)(3).
-                'n=1; while [ -e "$f" ]; do f="${f%(*)}($n)"; n=$((n+1)); done; '
-            'fi; '
+            'n=1; while [ -e "$f" ]; do f="$b($n).$e"; n=$((n+1)); done; '
+            "else "
+            # Strip any prior "(n)" before appending the next one so
+            # repeated collisions on an extension-less name produce
+            # name(1), name(2), name(3) — not name(1)(2)(3).
+            'n=1; while [ -e "$f" ]; do f="${f%(*)}($n)"; n=$((n+1)); done; '
+            "fi; "
             'mv -- "$HOME/$t" "./$f" && printf %s "$cwd/$f"'
         )
         ssh_cmd = [
-            "ssh", "-T",
-            "-o", "BatchMode=yes",
-            "-o", "ControlPath=" + self._control_path,
-            "--", self._host, remote_cmd,
+            "ssh",
+            "-T",
+            "-o",
+            "BatchMode=yes",
+            "-o",
+            "ControlPath=" + self._control_path,
+            "--",
+            self._host,
+            remote_cmd,
         ]
         try:
             proc = subprocess.run(ssh_cmd, capture_output=True, timeout=15)
@@ -1688,7 +1779,7 @@ class SSHSession(object):
             return False, "ssh error: " + str(e)
         if proc.returncode != 0:
             err = proc.stderr.decode("utf-8", "replace").strip()[:300]
-            return False, "finalize exit %d: %s" % (proc.returncode, err)
+            return False, f"finalize exit {proc.returncode:d}: {err}"
         return True, proc.stdout.decode("utf-8", "replace").strip()
 
     def remove_remote_tmp(self, rel_path):
@@ -1703,15 +1794,17 @@ class SSHSession(object):
         # The `--` after rm protects against an attacker-supplied path
         # that starts with `-` even though the upstream validator
         # already rejected absolute paths and `..`.
-        remote_cmd = (
-            'n=$(printf %s ' + b + ' | base64 -d) && '
-            'rm -f -- "$HOME/$n"'
-        )
+        remote_cmd = "n=$(printf %s " + b + " | base64 -d) && " 'rm -f -- "$HOME/$n"'
         ssh_cmd = [
-            "ssh", "-T",
-            "-o", "BatchMode=yes",
-            "-o", "ControlPath=" + self._control_path,
-            "--", self._host, remote_cmd,
+            "ssh",
+            "-T",
+            "-o",
+            "BatchMode=yes",
+            "-o",
+            "ControlPath=" + self._control_path,
+            "--",
+            self._host,
+            remote_cmd,
         ]
         try:
             proc = subprocess.run(ssh_cmd, capture_output=True, timeout=10)
@@ -1720,7 +1813,7 @@ class SSHSession(object):
         except Exception as e:
             return False, "ssh error: " + str(e)
         if proc.returncode != 0:
-            return False, "rm exit %d" % proc.returncode
+            return False, f"rm exit {proc.returncode:d}"
         return True, ""
 
     def list_dir(self, remote_path):
@@ -1740,33 +1833,38 @@ class SSHSession(object):
         # fallback; final fallback yields "0 0" so a host without stat
         # at all still returns a usable listing (size/mtime degraded).
         remote_cmd = (
-            'P=$(printf %s ' + b64 + ' | base64 -d); '
+            "P=$(printf %s " + b64 + " | base64 -d); "
             'case "$P" in '
-              '/*) D="$P";; '
-              '"~") D="$HOME";; '
-              '"~/"*) D="$HOME/${P#~/}";; '
-              '*) D="$HOME/$P";; '
-            'esac; '
+            '/*) D="$P";; '
+            '"~") D="$HOME";; '
+            '"~/"*) D="$HOME/${P#~/}";; '
+            '*) D="$HOME/$P";; '
+            "esac; "
             'cd "$D" 2>/dev/null || exit 1; '
             'printf "PWD:%s\\n" "$(pwd)"; '
-            'for f in * .[!.]* ..?*; do '
-              '[ -e "$f" ] || [ -L "$f" ] || continue; '
-              'if [ -L "$f" ]; then t=l; '
-              'elif [ -d "$f" ]; then t=d; '
-              'elif [ -f "$f" ]; then t=f; '
-              'else t=o; fi; '
-              'sm=$(stat -c "%s %Y" -- "$f" 2>/dev/null '
-                    '|| stat -f "%z %m" -- "$f" 2>/dev/null '
-                    '|| echo "0 0"); '
-              's=${sm% *}; m=${sm#* }; '
-              'printf "%s\\t%s\\t%s\\t%s\\0" "$t" "$s" "$m" "$f"; '
-            'done'
+            "for f in * .[!.]* ..?*; do "
+            '[ -e "$f" ] || [ -L "$f" ] || continue; '
+            'if [ -L "$f" ]; then t=l; '
+            'elif [ -d "$f" ]; then t=d; '
+            'elif [ -f "$f" ]; then t=f; '
+            "else t=o; fi; "
+            'sm=$(stat -c "%s %Y" -- "$f" 2>/dev/null '
+            '|| stat -f "%z %m" -- "$f" 2>/dev/null '
+            '|| echo "0 0"); '
+            "s=${sm% *}; m=${sm#* }; "
+            'printf "%s\\t%s\\t%s\\t%s\\0" "$t" "$s" "$m" "$f"; '
+            "done"
         )
         ssh_cmd = [
-            "ssh", "-T",
-            "-o", "BatchMode=yes",
-            "-o", "ControlPath=" + self._control_path,
-            "--", self._host, remote_cmd,
+            "ssh",
+            "-T",
+            "-o",
+            "BatchMode=yes",
+            "-o",
+            "ControlPath=" + self._control_path,
+            "--",
+            self._host,
+            remote_cmd,
         ]
         try:
             result = subprocess.run(ssh_cmd, capture_output=True, timeout=10)
@@ -1785,7 +1883,7 @@ class SSHSession(object):
         nl = raw.find(b"\n")
         if nl >= 0 and raw[:4] == b"PWD:":
             abs_path = raw[4:nl].decode("utf-8", "replace").strip()
-            raw = raw[nl + 1:]
+            raw = raw[nl + 1 :]
 
         entries = []
         for row in raw.split(b"\0"):
@@ -1795,12 +1893,14 @@ class SSHSession(object):
             if len(parts) != 4 or not parts[3]:
                 continue
             ftype, size_s, mtime_s, name = parts
-            entries.append({
-                "name": name,
-                "type": ftype,
-                "size": int(size_s) if size_s.isdigit() else 0,
-                "mtime": int(mtime_s) if mtime_s.isdigit() else 0,
-            })
+            entries.append(
+                {
+                    "name": name,
+                    "type": ftype,
+                    "size": int(size_s) if size_s.isdigit() else 0,
+                    "mtime": int(mtime_s) if mtime_s.isdigit() else 0,
+                }
+            )
         entries.sort(key=lambda e: (e["type"] != "d", e["name"].lower()))
         return entries, abs_path, None
 
@@ -1814,24 +1914,29 @@ class SSHSession(object):
 
         b64 = base64.b64encode(remote_path.encode("utf-8")).decode("ascii")
         remote_cmd = (
-            'P=$(printf %s ' + b64 + ' | base64 -d); '
+            "P=$(printf %s " + b64 + " | base64 -d); "
             'case "$P" in '
-              '/*) F="$P";; '
-              '"~") F="$HOME";; '
-              '"~/"*) F="$HOME/${P#~/}";; '
-              '*) F="$HOME/$P";; '
-            'esac; '
+            '/*) F="$P";; '
+            '"~") F="$HOME";; '
+            '"~/"*) F="$HOME/${P#~/}";; '
+            '*) F="$HOME/$P";; '
+            "esac; "
             'if [ -f "$F" ]; then '
-              'SZ=$(stat -c%s "$F" 2>/dev/null || stat -f%z "$F" 2>/dev/null || printf -- -1); '
-              'printf "OK\\t%s\\n" "$SZ"; '
-              'cat -- "$F"; '
+            'SZ=$(stat -c%s "$F" 2>/dev/null || stat -f%z "$F" 2>/dev/null || printf -- -1); '
+            'printf "OK\\t%s\\n" "$SZ"; '
+            'cat -- "$F"; '
             'else printf "ERR\\tFile not found\\n"; fi'
         )
         ssh_cmd = [
-            "ssh", "-T",
-            "-o", "BatchMode=yes",
-            "-o", "ControlPath=" + self._control_path,
-            "--", self._host, remote_cmd,
+            "ssh",
+            "-T",
+            "-o",
+            "BatchMode=yes",
+            "-o",
+            "ControlPath=" + self._control_path,
+            "--",
+            self._host,
+            remote_cmd,
         ]
         try:
             # stderr→DEVNULL: the protocol header (OK/ERR on stdout) already
@@ -1920,15 +2025,14 @@ def cleanup():
     with sessions_lock:
         expired = [sid for sid, s in sessions.items() if s.is_expired()]
         for sid in expired:
-            _log("INFO", "session {} expired, cleaning up".format(sid))
+            _log("INFO", f"session {sid} expired, cleaning up")
             sessions[sid].close()
             del sessions[sid]
     # Prune stale rate limit entries to prevent unbounded memory growth
     now = time.time()
     cutoff = now - RATE_LIMIT_WINDOW
     with _rate_lock:
-        stale = [ip for ip, times in _rate_limits.items()
-                 if not any(t > cutoff for t in times)]
+        stale = [ip for ip, times in _rate_limits.items() if not any(t > cutoff for t in times)]
         for ip in stale:
             del _rate_limits[ip]
     # Prune stale scan-pattern entries the same way. Without this the
@@ -1938,8 +2042,11 @@ def cleanup():
     # attacker that stops probing eventually disappears from RAM).
     scan_cutoff = now - SCAN_PATTERN_WINDOW
     with _scan_pattern_lock:
-        stale = [ip for ip, events in _scan_pattern.items()
-                 if not any(t > scan_cutoff for t, _ in events)]
+        stale = [
+            ip
+            for ip, events in _scan_pattern.items()
+            if not any(t > scan_cutoff for t, _ in events)
+        ]
         for ip in stale:
             del _scan_pattern[ip]
 
@@ -1955,6 +2062,7 @@ def _cleanup_loop():
 
 
 # ─── HTTP handler ────────────────────────────────────────────────────
+
 
 class Handler(BaseHTTPRequestHandler):
 
@@ -1976,8 +2084,7 @@ class Handler(BaseHTTPRequestHandler):
         swallowed: wait_for_data still ticks forward via Event.wait."""
         sel = selectors.DefaultSelector()
         try:
-            sel.register(self.connection.fileno(),
-                         selectors.EVENT_READ)
+            sel.register(self.connection.fileno(), selectors.EVENT_READ)
         except (ValueError, OSError):
             pass
         return sel
@@ -2037,8 +2144,7 @@ class Handler(BaseHTTPRequestHandler):
         if p.startswith("/api/"):
             return p[5:]
         if p == "/api.php" or p.endswith("/api.php"):
-            params = urllib.parse.parse_qs(
-                urllib.parse.urlparse(self.path).query)
+            params = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
             return params.get("action", [""])[0]
         return ""
 
@@ -2148,7 +2254,7 @@ class Handler(BaseHTTPRequestHandler):
         ip = self._client_ip()
         t0 = time.time()
         if not _check_rate_limit(ip):
-            _log("WARN", "rate limited: {}".format(ip))
+            _log("WARN", f"rate limited: {ip}")
             _access_log_emit("connect", ip, result="rate_limited")
             self._json({"error": "too many connection attempts"}, 429)
             return
@@ -2234,8 +2340,9 @@ class Handler(BaseHTTPRequestHandler):
         # Free-form manual connect is unrestricted unless restrict_hosts
         # pins the user to a ready server-side connection.
         if not conn_name and not is_host_allowed(host, port, username):
-            _access_log_emit("connect", ip, result="deny_blocked",
-                             target_host=host, target_user=username)
+            _access_log_emit(
+                "connect", ip, result="deny_blocked", target_host=host, target_user=username
+            )
             # Only feed the scan-pattern detector when the rejection
             # actually came from the deny-list. Under restrict_hosts:
             # true, is_host_allowed() returns False unconditionally —
@@ -2250,8 +2357,9 @@ class Handler(BaseHTTPRequestHandler):
                 # Emit a separate scan_pattern record so fail2ban can
                 # ban specifically on this signal without also banning
                 # one-off deny_blocked typos.
-                _access_log_emit("connect", ip, result="scan_pattern",
-                                 target_host=host, target_user=username)
+                _access_log_emit(
+                    "connect", ip, result="scan_pattern", target_host=host, target_user=username
+                )
             self._json({"error": "connections to this host are not allowed"}, 403)
             return
 
@@ -2275,35 +2383,43 @@ class Handler(BaseHTTPRequestHandler):
             if MAX_SESSIONS_PER_IP > 0:
                 per_ip = _per_ip_session_count(ip)
                 if per_ip >= MAX_SESSIONS_PER_IP:
-                    _log("WARN", "per-IP session cap hit: ip={} count={}".format(
-                        ip, per_ip))
-                    _access_log_emit("connect", ip,
-                                     result="session_cap_per_ip",
-                                     target_host=host, target_user=username)
-                    self._json({"error": "too many active sessions from your IP"},
-                               429)
+                    _log("WARN", f"per-IP session cap hit: ip={ip} count={per_ip}")
+                    _access_log_emit(
+                        "connect",
+                        ip,
+                        result="session_cap_per_ip",
+                        target_host=host,
+                        target_user=username,
+                    )
+                    self._json({"error": "too many active sessions from your IP"}, 429)
                     return
             if is_bg:
                 count = sum(1 for s in sessions.values() if s.is_background)
                 if count >= MAX_BG_SESSIONS:
-                    _access_log_emit("connect", ip,
-                                     result="session_cap_global",
-                                     target_host=host, target_user=username,
-                                     classification="background")
+                    _access_log_emit(
+                        "connect",
+                        ip,
+                        result="session_cap_global",
+                        target_host=host,
+                        target_user=username,
+                        classification="background",
+                    )
                     self._json({"error": "too many background sessions"}, 429)
                     return
             else:
-                count = sum(1 for s in sessions.values()
-                            if not s.is_background)
+                count = sum(1 for s in sessions.values() if not s.is_background)
                 if count >= MAX_SESSIONS:
-                    _access_log_emit("connect", ip,
-                                     result="session_cap_global",
-                                     target_host=host, target_user=username,
-                                     classification="foreground")
+                    _access_log_emit(
+                        "connect",
+                        ip,
+                        result="session_cap_global",
+                        target_host=host,
+                        target_user=username,
+                        classification="foreground",
+                    )
                     self._json({"error": "too many active sessions"}, 429)
                     return
-            sessions[sid] = _SessionPlaceholder(client_ip=ip,
-                                                is_background=is_bg)
+            sessions[sid] = _SessionPlaceholder(client_ip=ip, is_background=is_bg)
 
         session = None
         try:
@@ -2331,24 +2447,39 @@ class Handler(BaseHTTPRequestHandler):
                 sessions[sid] = session
 
             time.sleep(CONNECT_SETTLE_TIME)
-            _log("INFO", "new session {} for {}@{}:{}{}".format(
-                sid, username, host, port,
-                " [persistent slot=" + slot_id + "]" if persistent else ""))
+            _log(
+                "INFO",
+                "new session {} for {}@{}:{}{}".format(
+                    sid,
+                    username,
+                    host,
+                    port,
+                    " [persistent slot=" + slot_id + "]" if persistent else "",
+                ),
+            )
             # Successful connect forgives the IP — see _forgive_scan_for_ip.
             _forgive_scan_for_ip(ip)
-            _access_log_emit("connect", ip, result="ok", sid=sid,
-                             target_host=host, target_user=username,
-                             persistent=persistent,
-                             latency_ms=int((time.time() - t0) * 1000))
-            self._json({
-                "session_id": sid,
-                "status": "connecting",
-                "alive": session.alive,
-                "auth_failed": session.auth_failed,
-                "persistent": persistent,
-                "slot_id": slot_id,
-                "tmux_cmd": session.tmux_cmd,
-            })
+            _access_log_emit(
+                "connect",
+                ip,
+                result="ok",
+                sid=sid,
+                target_host=host,
+                target_user=username,
+                persistent=persistent,
+                latency_ms=int((time.time() - t0) * 1000),
+            )
+            self._json(
+                {
+                    "session_id": sid,
+                    "status": "connecting",
+                    "alive": session.alive,
+                    "auth_failed": session.auth_failed,
+                    "persistent": persistent,
+                    "slot_id": slot_id,
+                    "tmux_cmd": session.tmux_cmd,
+                }
+            )
         except Exception as e:
             # Spawn failed before the swap. Pop the placeholder so it
             # does not occupy a counted slot forever, and (if the real
@@ -2364,9 +2495,14 @@ class Handler(BaseHTTPRequestHandler):
                 # Placeholder pop — no-op close() but keep the call
                 # symmetric with the real-session branch.
                 stale.close()
-            _access_log_emit("connect", ip, result="error",
-                             target_host=host, target_user=username,
-                             error=str(e)[:200])
+            _access_log_emit(
+                "connect",
+                ip,
+                result="error",
+                target_host=host,
+                target_user=username,
+                error=str(e)[:200],
+            )
             self._json({"error": str(e)}, 500)
 
     # ── I/O endpoints (input / output / stream / resize) ────────────
@@ -2397,8 +2533,7 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"error": "input error: " + str(e)}, 500)
 
     def _output(self):
-        params = urllib.parse.parse_qs(
-            urllib.parse.urlparse(self.path).query)
+        params = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
         sid = params.get("session_id", [""])[0]
 
         if not self._valid_sid(sid):
@@ -2432,32 +2567,31 @@ class Handler(BaseHTTPRequestHandler):
                     # would still lose these bytes — push them back on
                     # failure so the next /api/output picks them up.
                     try:
-                        self._json({
-                            "data": base64.b64encode(data).decode("ascii"),
-                            "alive": session.alive,
-                            "auth_failed": session.auth_failed,
-                        })
+                        self._json(
+                            {
+                                "data": base64.b64encode(data).decode("ascii"),
+                                "alive": session.alive,
+                                "auth_failed": session.auth_failed,
+                            }
+                        )
                     except (BrokenPipeError, ConnectionResetError, OSError):
                         session.unread(data)
                         raise
                     return
                 if not session.alive:
-                    self._json({"data": "", "alive": False,
-                                "auth_failed": session.auth_failed})
+                    self._json({"data": "", "alive": False, "auth_failed": session.auth_failed})
                     return
                 remaining = deadline - time.time()
                 if remaining <= 0:
                     break
-                session.wait_for_data(self.connection, remaining,
-                                      selector=sel)
+                session.wait_for_data(self.connection, remaining, selector=sel)
         finally:
             try:
                 sel.close()
             except Exception:
                 pass
 
-        self._json({"data": "", "alive": session.alive,
-                    "auth_failed": session.auth_failed})
+        self._json({"data": "", "alive": session.alive, "auth_failed": session.auth_failed})
 
     def _stream(self):
         """SSE: stream output as 'data' events until session dies or client
@@ -2465,8 +2599,7 @@ class Handler(BaseHTTPRequestHandler):
         /api/output ({data, alive, auth_failed}). On clean termination an
         'end' event is sent. Comment heartbeats keep proxies from idling
         the connection out."""
-        params = urllib.parse.parse_qs(
-            urllib.parse.urlparse(self.path).query)
+        params = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
         sid = params.get("session_id", [""])[0]
 
         if not self._valid_sid(sid):
@@ -2540,13 +2673,14 @@ class Handler(BaseHTTPRequestHandler):
             # healthy channel delivers it instantly even on a session
             # that has nothing to print yet (idle reconnect, quiet tmux
             # pane, long-running command with no output).
-            primer = json.dumps({
-                "data": "",
-                "alive": session.alive,
-                "auth_failed": session.auth_failed,
-            })
-            self.wfile.write(
-                ("event: data\ndata: " + primer + "\n\n").encode("utf-8"))
+            primer = json.dumps(
+                {
+                    "data": "",
+                    "alive": session.alive,
+                    "auth_failed": session.auth_failed,
+                }
+            )
+            self.wfile.write(("event: data\ndata: " + primer + "\n\n").encode("utf-8"))
             self.wfile.flush()
             # Connecting to /api/stream is itself proof of user interest in
             # the session. Without this bump, a quiet pane (idle vim, idle
@@ -2579,14 +2713,14 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 data = session.read()
                 if data:
-                    payload = json.dumps({
-                        "data": base64.b64encode(data).decode("ascii"),
-                        "alive": session.alive,
-                        "auth_failed": session.auth_failed,
-                    })
-                    self.wfile.write(
-                        ("event: data\ndata: " + payload + "\n\n")
-                        .encode("utf-8"))
+                    payload = json.dumps(
+                        {
+                            "data": base64.b64encode(data).decode("ascii"),
+                            "alive": session.alive,
+                            "auth_failed": session.auth_failed,
+                        }
+                    )
+                    self.wfile.write(("event: data\ndata: " + payload + "\n\n").encode("utf-8"))
                     self.wfile.flush()
                     last_send = time.time()
                     data = b""  # delivered — no need to push back on error
@@ -2610,21 +2744,20 @@ class Handler(BaseHTTPRequestHandler):
                     last_send = now
                 next_keepalive = last_send + KEEPALIVE
                 timeout = max(0.0, next_keepalive - time.time())
-                session.wait_for_data(self.connection, timeout,
-                                      selector=sel)
+                session.wait_for_data(self.connection, timeout, selector=sel)
 
             # Drain any remaining buffered output before sending 'end'.
             tail = session.read()
             if tail:
-                payload = json.dumps({
-                    "data": base64.b64encode(tail).decode("ascii"),
-                    "alive": False,
-                    "auth_failed": session.auth_failed,
-                })
+                payload = json.dumps(
+                    {
+                        "data": base64.b64encode(tail).decode("ascii"),
+                        "alive": False,
+                        "auth_failed": session.auth_failed,
+                    }
+                )
                 try:
-                    self.wfile.write(
-                        ("event: data\ndata: " + payload + "\n\n")
-                        .encode("utf-8"))
+                    self.wfile.write(("event: data\ndata: " + payload + "\n\n").encode("utf-8"))
                     # Flush before the closing 'end' so a write failure
                     # on a buffered wfile (Python's default makefile in
                     # some setups) is attributable to *this* payload —
@@ -2633,13 +2766,13 @@ class Handler(BaseHTTPRequestHandler):
                 except (BrokenPipeError, ConnectionResetError, OSError):
                     session.unread(tail)
                     return
-            end_payload = json.dumps({
-                "alive": False,
-                "auth_failed": session.auth_failed,
-            })
-            self.wfile.write(
-                ("event: end\ndata: " + end_payload + "\n\n")
-                .encode("utf-8"))
+            end_payload = json.dumps(
+                {
+                    "alive": False,
+                    "auth_failed": session.auth_failed,
+                }
+            )
+            self.wfile.write(("event: end\ndata: " + end_payload + "\n\n").encode("utf-8"))
             self.wfile.flush()
         except (BrokenPipeError, ConnectionResetError, OSError):
             # Client went away — give back any bytes we drained but
@@ -2681,8 +2814,7 @@ class Handler(BaseHTTPRequestHandler):
         """GET /api/tmux_capture?session_id=...
         Returns the full tmux pane buffer as text/plain; only valid for
         persistent sessions."""
-        params = urllib.parse.parse_qs(
-            urllib.parse.urlparse(self.path).query)
+        params = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
         sid = params.get("session_id", [""])[0]
         if not self._valid_sid(sid):
             self._json({"error": "session not found"}, 404)
@@ -2737,18 +2869,20 @@ class Handler(BaseHTTPRequestHandler):
         remote host through the ControlMaster side-channel (binary, no
         PTY, no base64). Path is interpreted relative to $HOME so the
         client can't escape the user's account; we still reject `..`."""
-        params = urllib.parse.parse_qs(
-            urllib.parse.urlparse(self.path).query)
+        params = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
         sid = params.get("session_id", [""])[0]
         rel_path = params.get("path", [""])[0]
 
         if not self._valid_sid(sid):
             self._json({"error": "session not found"}, 404)
             return
-        if (not rel_path or len(rel_path) > 4096
-                or rel_path.startswith("/")
-                or "\x00" in rel_path
-                or ".." in rel_path.split("/")):
+        if (
+            not rel_path
+            or len(rel_path) > 4096
+            or rel_path.startswith("/")
+            or "\x00" in rel_path
+            or ".." in rel_path.split("/")
+        ):
             # NUL would survive base64 encoding but bash strips it from
             # variable values, so the file would silently land at a
             # different name than the client asked for. Fail loud instead.
@@ -2774,8 +2908,7 @@ class Handler(BaseHTTPRequestHandler):
 
         ok, err = session.upload_file(rel_path, self.rfile, length)
         if not ok:
-            _log("WARN", "upload failed sid={} path={} err={}".format(
-                sid, rel_path, err))
+            _log("WARN", f"upload failed sid={sid} path={rel_path} err={err}")
             self._json({"error": err}, 502)
             return
         session.last_activity = time.time()
@@ -2805,13 +2938,22 @@ class Handler(BaseHTTPRequestHandler):
         # tmp uses the same rules as the upload path. final is a basename
         # — no slashes, no traversal, no NUL — because finalize_upload
         # cd's into the pane cwd and does `mv -- "$HOME/$t" "./$f"`.
-        if (not tmp or len(tmp) > 4096
-                or tmp.startswith("/") or "\x00" in tmp
-                or ".." in tmp.split("/")):
+        if (
+            not tmp
+            or len(tmp) > 4096
+            or tmp.startswith("/")
+            or "\x00" in tmp
+            or ".." in tmp.split("/")
+        ):
             self._json({"error": "invalid tmp"}, 400)
             return
-        if (not final or len(final) > 4096
-                or "/" in final or "\x00" in final or final in ("..", ".")):
+        if (
+            not final
+            or len(final) > 4096
+            or "/" in final
+            or "\x00" in final
+            or final in ("..", ".")
+        ):
             self._json({"error": "invalid final"}, 400)
             return
         with sessions_lock:
@@ -2849,9 +2991,13 @@ class Handler(BaseHTTPRequestHandler):
         if not self._valid_sid(sid):
             self._json({"error": "session not found"}, 404)
             return
-        if (not tmp or len(tmp) > 4096
-                or tmp.startswith("/") or "\x00" in tmp
-                or ".." in tmp.split("/")):
+        if (
+            not tmp
+            or len(tmp) > 4096
+            or tmp.startswith("/")
+            or "\x00" in tmp
+            or ".." in tmp.split("/")
+        ):
             self._json({"error": "invalid tmp"}, 400)
             return
         with sessions_lock:
@@ -2868,8 +3014,7 @@ class Handler(BaseHTTPRequestHandler):
     def _ls(self):
         """GET /api/ls?session_id=<sid>&path=<path>
         List a remote directory via ControlMaster. path defaults to ~."""
-        params = urllib.parse.parse_qs(
-            urllib.parse.urlparse(self.path).query)
+        params = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
         sid = params.get("session_id", [""])[0]
         path = params.get("path", ["~"])[0] or "~"
 
@@ -2895,8 +3040,7 @@ class Handler(BaseHTTPRequestHandler):
     def _download(self):
         """GET /api/download?session_id=<sid>&path=<path>
         Stream a file via ControlMaster (binary, no base64)."""
-        params = urllib.parse.parse_qs(
-            urllib.parse.urlparse(self.path).query)
+        params = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
         sid = params.get("session_id", [""])[0]
         path = params.get("path", [""])[0]
 
@@ -3026,9 +3170,12 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as e:
                 err = str(e)
             finally:
-                fields = {"sid": sid, "terminate": terminate,
-                          "target_host": host_for_log,
-                          "result": "terminated" if terminate else "closed"}
+                fields = {
+                    "sid": sid,
+                    "terminate": terminate,
+                    "target_host": host_for_log,
+                    "result": "terminated" if terminate else "closed",
+                }
                 if err is not None:
                     fields["error"] = err
                     fields["result"] = "close_error"
@@ -3062,11 +3209,15 @@ def _warn_per_ip_misconfig():
         return
     threshold = max(MAX_SESSIONS, MAX_BG_SESSIONS)
     if MAX_SESSIONS_PER_IP >= threshold:
-        _log("WARN", ("MAX_SESSIONS_PER_IP={} is >= max(MAX_SESSIONS={}, "
-                      "MAX_BG_SESSIONS={}); the per-IP cap will never "
-                      "trip — a single client hits the global cap first. "
-                      "Lower MAX_SESSIONS_PER_IP to take effect.").format(
-            MAX_SESSIONS_PER_IP, MAX_SESSIONS, MAX_BG_SESSIONS))
+        _log(
+            "WARN",
+            (
+                f"MAX_SESSIONS_PER_IP={MAX_SESSIONS_PER_IP} is >= max(MAX_SESSIONS={MAX_SESSIONS}, "
+                f"MAX_BG_SESSIONS={MAX_BG_SESSIONS}); the per-IP cap will never "
+                "trip — a single client hits the global cap first. "
+                "Lower MAX_SESSIONS_PER_IP to take effect."
+            ),
+        )
 
 
 def main():
@@ -3087,10 +3238,9 @@ def main():
     signal.signal(signal.SIGINT, shutdown)
     signal.signal(signal.SIGTERM, shutdown)
 
-    _log("INFO", "websh-m v{} listening on http://{}:{}".format(
-        __version__, HOST, PORT))
+    _log("INFO", f"websh-m v{__version__} listening on http://{HOST}:{PORT}")
     if ACCESS_LOG_PATH:
-        _log("INFO", "access log: {}".format(ACCESS_LOG_PATH))
+        _log("INFO", f"access log: {ACCESS_LOG_PATH}")
     server.serve_forever()
 
 
