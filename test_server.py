@@ -6963,5 +6963,168 @@ class TestNotifyConfig(_AuthHTTPBase):
             self.assertEqual(e.code, 401)
 
 
+class TestNotifyWebhookModule(unittest.TestCase):
+    """Per-session secret issuance, validation, rate-limit, dispatch.
+
+    Covers ``server_modules.notify_webhook.NotifyWebhook`` in isolation —
+    no HTTP layer involved. The rate limit is intentionally cranked down
+    to 2/min so the limit can be exercised without firing 10+ requests.
+    """
+
+    def setUp(self):
+        from server_modules import notify_webhook, push, push_subs, state_store
+
+        self.tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".json")
+        self.tmp.close()
+        os.unlink(self.tmp.name)
+        self.store = state_store.StateStore(self.tmp.name)
+        self.wp = push.WebPush(self.store)
+        self.subs = push_subs.PushSubs(self.store)
+        self.nw = notify_webhook.NotifyWebhook(self.store, self.subs, self.wp, rate_limit_per_min=2)
+
+    def tearDown(self):
+        if os.path.exists(self.tmp.name):
+            os.unlink(self.tmp.name)
+
+    def test_per_session_secret_issuance(self):
+        secret = self.nw.issue_session_secret("sess-1")
+        # secrets.token_urlsafe(32) → ~43 chars urlsafe-b64 unpadded.
+        self.assertGreaterEqual(len(secret), 32)
+        # Idempotent: calling again returns the same secret rather than
+        # rotating, otherwise a re-run of /api/connect would silently
+        # invalidate the agent's existing secret mid-session.
+        self.assertEqual(self.nw.issue_session_secret("sess-1"), secret)
+
+    def test_validate_session_secret(self):
+        s = self.nw.issue_session_secret("sess-1")
+        self.assertTrue(self.nw.validate("sess-1", s))
+        self.assertFalse(self.nw.validate("sess-1", "wrong"))
+        # Secret is per-session: another session's request rejected.
+        self.assertFalse(self.nw.validate("sess-2", s))
+        # Empty / falsy provided → reject.
+        self.assertFalse(self.nw.validate("sess-1", ""))
+        self.assertFalse(self.nw.validate("sess-1", None))
+
+    def test_revoke_session_clears_secret(self):
+        s = self.nw.issue_session_secret("sess-1")
+        self.assertTrue(self.nw.validate("sess-1", s))
+        self.nw.revoke_session("sess-1")
+        self.assertFalse(self.nw.validate("sess-1", s))
+        # Revoke of unknown session is a no-op.
+        self.nw.revoke_session("never-existed")
+
+    def test_dispatch_zero_when_no_subs(self):
+        self.nw.issue_session_secret("sess-1")
+        sent = self.nw.dispatch("sess-1", "stop", None)
+        self.assertEqual(sent, 0)
+
+    def test_dispatch_sends_to_user_subs_when_on_hook(self):
+        # Wire up notify_config + a fake subscription. ``WebPush.send`` is
+        # monkeypatched so the test doesn't touch the network.
+        self.store.update(
+            lambda d: d.setdefault("notify_config", {}).__setitem__(
+                "sess-1", {"on_hook": True, "user": "alice"}
+            )
+        )
+        self.subs.add(
+            "alice",
+            "iphone",
+            {"endpoint": "https://push.example/abc", "keys": {"p256dh": "P", "auth": "A"}},
+        )
+        self.nw.issue_session_secret("sess-1")
+
+        captured = []
+
+        def fake_send(sub, payload, **kw):
+            captured.append((sub, payload, kw))
+            return 201
+
+        self.wp.send = fake_send  # type: ignore[method-assign]
+        sent = self.nw.dispatch("sess-1", "stop", "hi")
+        self.assertEqual(sent, 1)
+        self.assertEqual(len(captured), 1)
+        _, payload, kw = captured[0]
+        self.assertEqual(payload["session_id"], "sess-1")
+        self.assertEqual(payload["type"], "stop")
+        self.assertEqual(payload["message"], "hi")
+        # 410-cleanup callback wired through so WebPush.send can evict
+        # stale subscriptions on Gone.
+        self.assertEqual(kw.get("on_subscription_gone"), self.subs.remove_by_endpoint)
+
+    def test_dispatch_skips_when_on_hook_false(self):
+        self.store.update(
+            lambda d: d.setdefault("notify_config", {}).__setitem__(
+                "sess-1", {"on_hook": False, "user": "alice"}
+            )
+        )
+        self.subs.add(
+            "alice",
+            "iphone",
+            {"endpoint": "https://push.example/abc", "keys": {"p256dh": "P", "auth": "A"}},
+        )
+        called = []
+        self.wp.send = lambda *a, **k: called.append(1)  # type: ignore[method-assign]
+        sent = self.nw.dispatch("sess-1", "stop", None)
+        self.assertEqual(sent, 0)
+        self.assertEqual(called, [])
+
+    def test_rate_limit_per_minute(self):
+        # rate_limit_per_min=2 from setUp.
+        self.assertTrue(self.nw.consume_rate("1.2.3.4"))
+        self.assertTrue(self.nw.consume_rate("1.2.3.4"))
+        self.assertFalse(self.nw.consume_rate("1.2.3.4"))
+        # Different source has its own bucket.
+        self.assertTrue(self.nw.consume_rate("5.6.7.8"))
+
+    def test_rate_limit_per_hour_independent_of_minute(self):
+        from server_modules import notify_webhook
+
+        nw = notify_webhook.NotifyWebhook(
+            self.store,
+            self.subs,
+            self.wp,
+            rate_limit_per_min=1000,
+            rate_limit_per_hour=3,
+        )
+        self.assertTrue(nw.consume_rate("9.9.9.9"))
+        self.assertTrue(nw.consume_rate("9.9.9.9"))
+        self.assertTrue(nw.consume_rate("9.9.9.9"))
+        # 4th in the same hour → blocked even though the per-minute
+        # quota is huge.
+        self.assertFalse(nw.consume_rate("9.9.9.9"))
+
+    def test_validate_unknown_session_runs_compare_digest(self):
+        """Timing-equal path: unknown session should still execute one
+        ``compare_digest`` call so the response timing doesn't reveal
+        which session ids exist server-side.
+
+        We can't measure the timing reliably here; instead we monkey-
+        patch ``secrets.compare_digest`` and assert it was called on
+        both the "unknown session" and "wrong secret" paths.
+        """
+        import secrets as _secrets
+
+        calls = []
+        real = _secrets.compare_digest
+
+        def spy(a, b):
+            calls.append((a, b))
+            return real(a, b)
+
+        _secrets.compare_digest = spy
+        try:
+            # Unknown session.
+            self.nw.validate("nope-not-issued", "anything")
+            # Wrong secret on a known session.
+            self.nw.issue_session_secret("sess-1")
+            self.nw.validate("sess-1", "totally-wrong-value")
+        finally:
+            _secrets.compare_digest = real
+        # At least one compare_digest fired on each call path. (The
+        # "unknown session" branch runs a sentinel compare; the "wrong
+        # secret" branch runs the real compare.)
+        self.assertGreaterEqual(len(calls), 2)
+
+
 if __name__ == "__main__":
     unittest.main()
