@@ -5890,5 +5890,51 @@ class TestStructLog(unittest.TestCase):
         self.assertEqual(rec["token"], "***")
 
 
+class TestTokenAuth(unittest.TestCase):
+    def setUp(self):
+        from server_modules import state_store, token_auth
+
+        self.tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".json")
+        self.tmp.close()
+        os.unlink(self.tmp.name)
+        self.store = state_store.StateStore(self.tmp.name)
+        self.auth = token_auth.TokenAuth(self.store, default_ttl_seconds=10)
+
+    def tearDown(self):
+        if os.path.exists(self.tmp.name):
+            os.unlink(self.tmp.name)
+
+    def test_issue_returns_unique_long_token(self):
+        t = self.auth.issue("alice", device="iphone")
+        self.assertGreater(len(t), 32)
+
+    def test_validate_returns_identity(self):
+        t = self.auth.issue("alice", device="iphone")
+        ident = self.auth.validate(t)
+        self.assertEqual(ident["user"], "alice")
+        self.assertEqual(ident["device"], "iphone")
+
+    def test_validate_rejects_garbage(self):
+        self.assertIsNone(self.auth.validate("nope"))
+
+    def test_expired_token_rejected(self):
+        self.auth = type(self.auth)(self.store, default_ttl_seconds=0)
+        t = self.auth.issue("alice", device="iphone")
+        time.sleep(1.1)
+        self.assertIsNone(self.auth.validate(t))
+
+    def test_refresh_extends_lifetime(self):
+        t = self.auth.issue("alice", device="iphone")
+        t2 = self.auth.refresh(t)
+        self.assertNotEqual(t, t2)
+        self.assertIsNotNone(self.auth.validate(t2))
+        self.assertIsNone(self.auth.validate(t), "old token revoked after refresh")
+
+    def test_revoke(self):
+        t = self.auth.issue("alice", device="iphone")
+        self.auth.revoke(t)
+        self.assertIsNone(self.auth.validate(t))
+
+
 if __name__ == "__main__":
     unittest.main()
