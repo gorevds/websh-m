@@ -2408,6 +2408,90 @@ class Handler(BaseHTTPRequestHandler):
         ss.update(mutator)
         self._json({"on_hook": on_hook})
 
+    def _handle_issue_session_secret(self):
+        """POST /api/sessions/<id>/issue-secret — bearer-gated.
+
+        Returns the per-session WEBSH_NOTIFY_SECRET (idempotent). The
+        frontend / agent uses this to stamp env at SSH spawn time;
+        /api/notify validates the same value via the X-Secret header.
+        """
+        identity = self._check_auth()
+        if not identity or identity.get("anonymous"):
+            self.send_error(401)
+            return
+        action = self._resolve_action()
+        parts = action.split("/")
+        # sessions/<id>/issue-secret → ['sessions', '<id>', 'issue-secret']
+        if len(parts) != 3 or not parts[1]:
+            self._json({"error": "bad_path"}, 400)
+            return
+        session_id = parts[1]
+        nw = getattr(self.server, "_notify_webhook", None)
+        if nw is None:
+            self._json({"error": "notify_disabled"}, 503)
+            return
+        secret = nw.issue_session_secret(session_id)
+        # kwarg name "secret" → struct_log redacts to "***" automatically.
+        self.server._log.info(
+            "notify_secret_issued",
+            session=session_id,
+            user=identity["user"],
+        )
+        self._json({"secret": secret})
+
+    def _handle_notify(self):
+        """POST /api/notify — agent webhook receiver.
+
+        No bearer required (agents on remote hosts don't carry a user
+        token); the X-Secret header carries the per-session credential.
+        Rate-limited by source IP independent of any auth outcome.
+
+        Failure-mode envelope: every reject path returns the same
+        ``{"error": "unauthorised"}`` body so callers can't distinguish
+        "no header", "wrong secret", or "unknown session" — same defence
+        in depth as Phase 2's invalid_or_expired token-refresh reply.
+        """
+        nw = getattr(self.server, "_notify_webhook", None)
+        if nw is None:
+            self._json({"error": "notify_disabled"}, 503)
+            return
+        src = self._client_ip()
+        if not nw.consume_rate(src):
+            self.server._log.warn("notify_rate_limited", src=src)
+            self.send_response(429)
+            self.send_header("Retry-After", "60")
+            self.send_header("Content-Type", "application/json")
+            body = json.dumps({"error": "rate_limited"}).encode("utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        data = self._read_json_body()
+        session_id = data.get("session_id", "")
+        provided = self.headers.get("X-Secret", "")
+        if (
+            not isinstance(session_id, str)
+            or not session_id
+            or not nw.validate(session_id, provided)
+        ):
+            self.server._log.warn("notify_unauthorised", src=src, session=session_id or "")
+            self._json({"error": "unauthorised"}, 401)
+            return
+        ptype = data.get("type", "stop")
+        if not isinstance(ptype, str):
+            ptype = "stop"
+        message = data.get("message")
+        if message is not None and not isinstance(message, str):
+            message = None
+        sent = nw.dispatch(session_id, ptype, message)
+        self.server._log.info(
+            "notify_dispatched",
+            session=session_id,
+            type=ptype,
+            count=sent,
+        )
+        self._json({"dispatched": sent}, 202)
+
     def _serve_static(self, filename, content_type):
         """Serve a static file from the script directory."""
         filepath = os.path.join(_SCRIPT_DIR, filename)
@@ -2454,6 +2538,10 @@ class Handler(BaseHTTPRequestHandler):
             self._handle_push_subscribe()
         elif action.startswith("sessions/") and action.endswith("/notify-config"):
             self._handle_notify_config()
+        elif action.startswith("sessions/") and action.endswith("/issue-secret"):
+            self._handle_issue_session_secret()
+        elif action == "notify":
+            self._handle_notify()
         else:
             self._json({"error": "not found"}, 404)
 
@@ -3493,6 +3581,7 @@ class Server(ThreadingMixIn, HTTPServer):
             self._token_auth = None
             return
 
+        from server_modules import notify_webhook as _nw_mod
         from server_modules import push as _push_mod
         from server_modules import push_subs as _push_subs_mod
         from server_modules import state_store as _state_store_mod
@@ -3508,6 +3597,13 @@ class Server(ThreadingMixIn, HTTPServer):
         self._token_auth = _token_auth_mod.TokenAuth(self._state_store)
         self._web_push = _push_mod.WebPush(self._state_store)
         self._push_subs = _push_subs_mod.PushSubs(self._state_store)
+        # Notify webhook — per-session secrets, rate-limited dispatch.
+        # Initialised eagerly (not lazily inside the handler) so the
+        # /api/notify and /api/sessions/<id>/issue-secret handlers can
+        # rely on ``self.server._notify_webhook`` always existing.
+        self._notify_webhook = _nw_mod.NotifyWebhook(
+            self._state_store, self._push_subs, self._web_push
+        )
 
 
 def _warn_per_ip_misconfig():

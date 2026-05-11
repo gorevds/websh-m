@@ -7126,5 +7126,248 @@ class TestNotifyWebhookModule(unittest.TestCase):
         self.assertGreaterEqual(len(calls), 2)
 
 
+class TestIssueSessionSecretEndpoint(_AuthHTTPBase):
+    """POST /api/sessions/<id>/issue-secret.
+
+    Authenticated endpoint that mints (or returns the existing) per-
+    session secret so the agent / frontend can stamp it into env or
+    handshake. Idempotent across repeated calls in the same session.
+    """
+
+    PORT = 18907
+
+    def setUp(self):
+        super().setUp()
+        import json
+        import urllib.request
+
+        with urllib.request.urlopen(
+            urllib.request.Request(
+                f"http://127.0.0.1:{self.PORT}/api/auth/token",
+                method="POST",
+                data=json.dumps(
+                    {"user": "alice", "password": "secret", "device": "iphone"}
+                ).encode(),
+                headers={"Content-Type": "application/json"},
+            )
+        ) as r:
+            self.token = json.loads(r.read())["token"]
+
+    def test_returns_secret_under_bearer(self):
+        import json
+        import urllib.request
+
+        with urllib.request.urlopen(
+            urllib.request.Request(
+                f"http://127.0.0.1:{self.PORT}/api/sessions/sess-A/issue-secret",
+                method="POST",
+                headers={"Authorization": "Bearer " + self.token},
+            )
+        ) as r:
+            self.assertEqual(r.status, 200)
+            body = json.loads(r.read())
+            self.assertIn("secret", body)
+            self.assertGreaterEqual(len(body["secret"]), 32)
+
+    def test_idempotent(self):
+        import json
+        import urllib.request
+
+        def call():
+            with urllib.request.urlopen(
+                urllib.request.Request(
+                    f"http://127.0.0.1:{self.PORT}/api/sessions/sess-B/issue-secret",
+                    method="POST",
+                    headers={"Authorization": "Bearer " + self.token},
+                )
+            ) as r:
+                return json.loads(r.read())["secret"]
+
+        self.assertEqual(call(), call())
+
+    def test_requires_auth(self):
+        import urllib.error
+        import urllib.request
+
+        try:
+            urllib.request.urlopen(
+                urllib.request.Request(
+                    f"http://127.0.0.1:{self.PORT}/api/sessions/sess-C/issue-secret",
+                    method="POST",
+                )
+            )
+            self.fail("expected 401")
+        except urllib.error.HTTPError as e:
+            self.assertEqual(e.code, 401)
+
+
+class TestNotifyEndpoint(_AuthHTTPBase):
+    """POST /api/notify — agent webhook receiver.
+
+    The endpoint itself is unauthenticated re. bearer (agents on remote
+    hosts don't carry a user token); the per-session ``X-Secret`` header
+    is the auth boundary. Rate-limiting is by source IP.
+    """
+
+    PORT = 18908
+
+    def setUp(self):
+        super().setUp()
+        import json
+        import urllib.request
+
+        with urllib.request.urlopen(
+            urllib.request.Request(
+                f"http://127.0.0.1:{self.PORT}/api/auth/token",
+                method="POST",
+                data=json.dumps(
+                    {"user": "alice", "password": "secret", "device": "iphone"}
+                ).encode(),
+                headers={"Content-Type": "application/json"},
+            )
+        ) as r:
+            self.token = json.loads(r.read())["token"]
+
+        with urllib.request.urlopen(
+            urllib.request.Request(
+                f"http://127.0.0.1:{self.PORT}/api/sessions/sess-N/issue-secret",
+                method="POST",
+                headers={"Authorization": "Bearer " + self.token},
+            )
+        ) as r:
+            self.secret = json.loads(r.read())["secret"]
+
+        # The rate-limit buckets persist across tests in this class
+        # because _AuthHTTPBase keeps a single server alive at the class
+        # level. Reset between tests so test_rate_limit_returns_429 doesn't
+        # poison the bucket for sibling tests that hit 127.0.0.1.
+        nw = self.httpd._notify_webhook
+        with nw._rate_lock:
+            nw._minute_bucket.clear()
+            nw._hour_bucket.clear()
+
+    def test_no_secret_header_returns_401(self):
+        import json
+        import urllib.error
+        import urllib.request
+
+        try:
+            urllib.request.urlopen(
+                urllib.request.Request(
+                    f"http://127.0.0.1:{self.PORT}/api/notify",
+                    method="POST",
+                    data=json.dumps({"session_id": "sess-N", "type": "stop"}).encode(),
+                    headers={"Content-Type": "application/json"},
+                )
+            )
+            self.fail("expected 401")
+        except urllib.error.HTTPError as e:
+            self.assertEqual(e.code, 401)
+            # Generic envelope — must not leak whether session existed.
+            body = json.loads(e.read() or b"{}")
+            self.assertEqual(body.get("error"), "unauthorised")
+
+    def test_valid_secret_returns_202(self):
+        import json
+        import urllib.request
+
+        with urllib.request.urlopen(
+            urllib.request.Request(
+                f"http://127.0.0.1:{self.PORT}/api/notify",
+                method="POST",
+                data=json.dumps({"session_id": "sess-N", "type": "stop"}).encode(),
+                headers={
+                    "Content-Type": "application/json",
+                    "X-Secret": self.secret,
+                },
+            )
+        ) as r:
+            self.assertEqual(r.status, 202)
+            body = json.loads(r.read())
+            # No subscriptions registered → dispatched=0; that's still
+            # a successful intake, not a 4xx.
+            self.assertEqual(body.get("dispatched"), 0)
+
+    def test_wrong_secret_returns_401_with_same_envelope(self):
+        import json
+        import urllib.error
+        import urllib.request
+
+        try:
+            urllib.request.urlopen(
+                urllib.request.Request(
+                    f"http://127.0.0.1:{self.PORT}/api/notify",
+                    method="POST",
+                    data=json.dumps({"session_id": "sess-N", "type": "stop"}).encode(),
+                    headers={
+                        "Content-Type": "application/json",
+                        "X-Secret": "totally-wrong",
+                    },
+                )
+            )
+            self.fail("expected 401")
+        except urllib.error.HTTPError as e:
+            self.assertEqual(e.code, 401)
+            body = json.loads(e.read() or b"{}")
+            # Same envelope as "no secret header" — don't leak the
+            # difference between "header absent" and "header wrong".
+            self.assertEqual(body.get("error"), "unauthorised")
+
+    def test_unknown_session_returns_401_with_same_envelope(self):
+        import json
+        import urllib.error
+        import urllib.request
+
+        try:
+            urllib.request.urlopen(
+                urllib.request.Request(
+                    f"http://127.0.0.1:{self.PORT}/api/notify",
+                    method="POST",
+                    data=json.dumps({"session_id": "never-issued", "type": "stop"}).encode(),
+                    headers={
+                        "Content-Type": "application/json",
+                        "X-Secret": self.secret,
+                    },
+                )
+            )
+            self.fail("expected 401")
+        except urllib.error.HTTPError as e:
+            self.assertEqual(e.code, 401)
+            body = json.loads(e.read() or b"{}")
+            self.assertEqual(body.get("error"), "unauthorised")
+
+    def test_rate_limit_returns_429_with_retry_after(self):
+        """Burst past the per-minute cap and expect 429 + Retry-After: 60.
+
+        Default cap is 10/min; we send 11 and assert the 11th trips.
+        """
+        import json
+        import urllib.error
+        import urllib.request
+
+        last_err = None
+        for _ in range(11):
+            try:
+                with urllib.request.urlopen(
+                    urllib.request.Request(
+                        f"http://127.0.0.1:{self.PORT}/api/notify",
+                        method="POST",
+                        data=json.dumps({"session_id": "sess-N", "type": "stop"}).encode(),
+                        headers={
+                            "Content-Type": "application/json",
+                            "X-Secret": self.secret,
+                        },
+                    )
+                ) as r:
+                    r.read()
+            except urllib.error.HTTPError as e:
+                last_err = e
+                break
+
+        self.assertIsNotNone(last_err, "rate-limit never fired in 11 calls")
+        self.assertEqual(last_err.code, 429)
+        self.assertEqual(last_err.headers.get("Retry-After"), "60")
+
+
 if __name__ == "__main__":
     unittest.main()
