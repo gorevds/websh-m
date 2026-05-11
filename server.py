@@ -70,8 +70,6 @@ from http.server import HTTPServer, BaseHTTPRequestHandler
 from socketserver import ThreadingMixIn
 from threading import Thread, Lock, Event
 
-__version__ = "0.2.0"
-
 # socket.MSG_DONTWAIT is Unix-only (Linux/BSD/macOS). On platforms that
 # don't define it (Windows, some embedded), Handler._client_gone() falls
 # back to setblocking() around a plain MSG_PEEK. Both yield the same
