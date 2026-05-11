@@ -660,6 +660,88 @@ class TestCheckPromptUser(unittest.TestCase):
         self.assertTrue(ok)
 
 
+class TestCheckUserPasswordTiming(unittest.TestCase):
+    """Verify _check_user_password's timing-leak mitigation.
+
+    The pre-fix implementation short-circuited the password compare for
+    unknown usernames, leaking user existence. The fix guarantees one
+    name-compare and one password-compare per configured user, plus one
+    sentinel iteration when the user list is empty.
+    """
+
+    def _patch_users(self, users):
+        cfg = {"connections": [], "users": users}
+        patcher = unittest.mock.patch.object(server, "load_config", return_value=cfg)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_correct_credentials_match(self):
+        self._patch_users([{"name": "alice", "password": "secret"}])
+        self.assertTrue(server._check_user_password("alice", "secret"))
+
+    def test_wrong_password_for_known_user(self):
+        self._patch_users([{"name": "alice", "password": "secret"}])
+        self.assertFalse(server._check_user_password("alice", "wrong"))
+
+    def test_unknown_user_returns_false(self):
+        self._patch_users([{"name": "alice", "password": "secret"}])
+        self.assertFalse(server._check_user_password("bob", "anything"))
+
+    def test_empty_user_returns_false(self):
+        self._patch_users([{"name": "alice", "password": "secret"}])
+        self.assertFalse(server._check_user_password("", ""))
+
+    def test_non_string_inputs_safe(self):
+        self._patch_users([{"name": "alice", "password": "secret"}])
+        self.assertFalse(server._check_user_password(None, None))
+        self.assertFalse(server._check_user_password(123, "pw"))
+
+    def test_compare_count_constant_across_user_paths(self):
+        """Same number of compare_digest calls for known-bad vs unknown user.
+
+        Pre-fix: known-bad ran 2 compares (name match, pw mismatch),
+        unknown-user ran 1 compare (name mismatch, password compare
+        skipped). This is the actual timing channel.
+        """
+        self._patch_users(
+            [
+                {"name": "alice", "password": "secret"},
+                {"name": "bob", "password": "hunter2"},
+            ]
+        )
+        calls = []
+        real = server.hmac.compare_digest
+
+        def counting(a, b):
+            calls.append(1)
+            return real(a, b)
+
+        with unittest.mock.patch.object(server.hmac, "compare_digest", counting):
+            calls.clear()
+            server._check_user_password("alice", "wrong")
+            known_bad = len(calls)
+            calls.clear()
+            server._check_user_password("nobody", "wrong")
+            unknown = len(calls)
+        self.assertEqual(known_bad, unknown, "must run same number of compares")
+        # Two configured users => two iterations => two name + two password
+        # compares = 4 compare_digest calls per call.
+        self.assertEqual(known_bad, 4)
+
+    def test_sentinel_compare_on_empty_user_list(self):
+        self._patch_users([])
+        calls = []
+        real = server.hmac.compare_digest
+
+        def counting(a, b):
+            calls.append(1)
+            return real(a, b)
+
+        with unittest.mock.patch.object(server.hmac, "compare_digest", counting):
+            server._check_user_password("alice", "secret")
+        self.assertGreaterEqual(len(calls), 1, "empty user list must still burn a compare")
+
+
 class TestConfigPublicKind(unittest.TestCase):
     """config_public exposes kind + user lists for Prompt entries."""
 

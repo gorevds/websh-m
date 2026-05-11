@@ -883,25 +883,69 @@ def find_config_connection(name):
 # for shared / multi-tenant deployments. Pre-v1.0 stable, migrate to argon2id
 # (or another PHC-winner) with per-user salt. See plan Task 8 + Phase 2 risk
 # register in docs/superpowers/specs/2026-05-11-websh-mobile-pwa-design.md.
+
+# 64 bytes of a fixed byte to feed compare_digest as a dummy target. Length
+# matches a long password to keep the per-call cost in the same ballpark as
+# the real path; compare_digest itself is constant-time over equal-length
+# inputs, but cross-length variation in cost is small and well below
+# network jitter.
+_DUMMY_COMPARE_TARGET = b"x" * 64
+
+
 def _check_user_password(user: str, password: str) -> bool:
     """Verify an app-level (user, password) against config['users'].
 
-    Uses hmac.compare_digest for constant-time comparison to avoid timing
-    side channels. Returns False on empty user or password, or no match.
+    Every iteration runs exactly one name comparison and one password
+    comparison via hmac.compare_digest, and combines results without
+    Python-level short-circuit. The intent is to keep the cost of an
+    unknown username similar to that of a known username with a wrong
+    password, closing a coarse "does this user exist?" timing channel.
+
+    Limitations: this is not a strong mitigation. Python attribute lookup
+    overhead and network jitter dominate the measurable timing window;
+    cache effects and GC pauses add further noise. A determined attacker
+    on the same host could still distinguish paths. For real protection
+    pre-v1.0 we migrate to a PHC-compliant password hash (argon2id) where
+    the verify cost is intentionally high and uniform.
     """
+    cfg = load_config()
+    users = cfg.get("users", []) or []
+    if not isinstance(user, str) or not isinstance(password, str):
+        # Burn one compare so the type-error path doesn't return
+        # noticeably faster than a no-such-user path.
+        hmac.compare_digest(_DUMMY_COMPARE_TARGET, _DUMMY_COMPARE_TARGET)
+        return False
+    user_b = user.encode("utf-8")
+    pw_b = password.encode("utf-8")
+
+    matched = False
+    # Always do at least one compare, even when users is empty, so
+    # absence-of-users and presence-of-users have similar costs. The
+    # sentinel uses a value that no real user input can equal (since
+    # load_config filters out users with an empty name or password,
+    # and we additionally reject empty inputs below).
+    iter_list = users if users else [{"name": "\x00", "password": "\x00"}]
+    for u in iter_list:
+        stored_name = u.get("name", "")
+        stored_pw = u.get("password", "")
+        if not isinstance(stored_name, str) or not isinstance(stored_pw, str):
+            stored_name, stored_pw = "", ""
+        eq_name = hmac.compare_digest(stored_name.encode("utf-8"), user_b)
+        # Always compare a password regardless of whether the name matched;
+        # against the stored password if it did, against a fixed-length
+        # dummy otherwise. Same number of compare_digest calls per
+        # iteration regardless of whether this iter's user matched.
+        target = stored_pw.encode("utf-8") if eq_name else _DUMMY_COMPARE_TARGET
+        eq_pw = hmac.compare_digest(target, pw_b)
+        # Bitwise OR avoids Python short-circuit ("matched or X" returns
+        # before evaluating X when matched is already True).
+        matched = bool(matched | (eq_name & eq_pw))
+    # Reject empty credentials even if some misconfigured entry would
+    # match — this is a defence-in-depth check that runs AFTER the
+    # constant-time compares so it does not introduce an early-return
+    # timing channel.
     if not user or not password:
         return False
-    cfg = load_config()
-    pw_bytes = password.encode("utf-8")
-    matched = False
-    # Iterate the full list (don't short-circuit) so unknown vs known user
-    # take the same number of compare_digest calls. This isn't a strong
-    # mitigation (network jitter dominates), but it costs nothing.
-    for u in cfg.get("users", []):
-        if u.get("name", "") == user:
-            stored = u.get("password", "").encode("utf-8")
-            if hmac.compare_digest(stored, pw_bytes):
-                matched = True
     return matched
 
 
