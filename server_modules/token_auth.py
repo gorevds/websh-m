@@ -2,6 +2,13 @@
 
 Stored under state_store key 'tokens' as:
   {token: {user, device, issued_at, expires_at}}
+
+All mutations go through ``StateStore.update`` so concurrent ``issue``
+calls cannot lose each other's records — the lost-update race that
+existed when ``_tokens`` (read) and ``_save`` (read-modify-write) were
+only individually lock-protected. Validation stays on the read path
+since a stale read just means "this token isn't visible yet" and the
+caller can retry.
 """
 
 from __future__ import annotations
@@ -22,22 +29,20 @@ class TokenAuth:
     def _tokens(self) -> dict:
         return self._store.read().get(self.KEY, {})
 
-    def _save(self, tokens: dict) -> None:
-        data = self._store.read()
-        data[self.KEY] = tokens
-        self._store.write(data)
-
     def issue(self, user: str, device: str) -> str:
         now = int(time.time())
         token = secrets.token_urlsafe(32)
-        tokens = self._tokens()
-        tokens[token] = {
+        rec = {
             "user": user,
             "device": device,
             "issued_at": now,
             "expires_at": now + self._ttl,
         }
-        self._save(tokens)
+
+        def _mutate(data):
+            data.setdefault(self.KEY, {})[token] = rec
+
+        self._store.update(_mutate)
         return token
 
     def validate(self, token: str | None) -> dict | None:
@@ -52,14 +57,34 @@ class TokenAuth:
         return rec
 
     def refresh(self, token: str) -> str | None:
-        rec = self.validate(token)
-        if not rec:
-            return None
-        new = self.issue(rec["user"], rec["device"])
-        self.revoke(token)
-        return new
+        """Issue a new token and revoke the old one in a single atomic step.
+
+        Returns ``None`` if the supplied token is missing or expired.
+        """
+        new_token = secrets.token_urlsafe(32)
+        now = int(time.time())
+        result: dict = {"token": None}
+
+        def _mutate(data):
+            tokens = data.setdefault(self.KEY, {})
+            rec = tokens.get(token)
+            if not rec or rec["expires_at"] <= now:
+                return  # leave result["token"] = None
+            tokens[new_token] = {
+                "user": rec["user"],
+                "device": rec["device"],
+                "issued_at": now,
+                "expires_at": now + self._ttl,
+            }
+            tokens.pop(token, None)
+            result["token"] = new_token
+
+        self._store.update(_mutate)
+        return result["token"]
 
     def revoke(self, token: str) -> None:
-        tokens = self._tokens()
-        tokens.pop(token, None)
-        self._save(tokens)
+        def _mutate(data):
+            tokens = data.setdefault(self.KEY, {})
+            tokens.pop(token, None)
+
+        self._store.update(_mutate)

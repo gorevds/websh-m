@@ -95,10 +95,48 @@ class StateStore:
         with self._lock:
             self._write_locked(data)
 
+    def update(self, mutator) -> None:
+        """Atomically read-modify-write the state file.
+
+        ``mutator(data: dict) -> None`` may modify ``data`` in place; its
+        return value is ignored. Both the read and the subsequent write
+        happen while ``self._lock`` is held, so concurrent ``update``
+        calls cannot lose each other's mutations the way independent
+        ``read()`` + ``write()`` sequences can.
+
+        Corrupt JSON on disk during update is recovered the same way
+        ``read()`` recovers: the bad file is moved aside, the mutator
+        runs against a fresh empty dict, and the result is written
+        through. The recovery is inlined here (not via ``self.read()``)
+        because we already hold the lock and re-entering would
+        deadlock.
+        """
+        with self._lock:
+            try:
+                with open(self._path) as f:
+                    data = json.load(f)
+            except (json.JSONDecodeError, OSError) as e:
+                ts = int(time.time())
+                aside = f"{self._path}.corrupt-{ts}"
+                msg = (
+                    f"CORRUPT STATE: failed to read {self._path} during update: {e!r}. "
+                    f"Moving aside to {aside} and starting from empty state."
+                )
+                _logger.warning(msg)
+                print(msg, file=sys.stderr)
+                try:
+                    os.replace(self._path, aside)
+                except OSError:
+                    pass
+                data = {}
+            mutator(data)
+            self._write_locked(data)
+
     def set(self, key: str, value) -> None:
-        data = self.read()
-        data[key] = value
-        self.write(data)
+        def _m(data):
+            data[key] = value
+
+        self.update(_m)
 
     def get(self, key: str, default=None):
         return self.read().get(key, default)

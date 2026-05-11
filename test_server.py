@@ -6141,6 +6141,85 @@ class TestTokenAuth(unittest.TestCase):
         self.assertIsNone(self.auth.validate(t))
 
 
+class TestTokenAuthRace(unittest.TestCase):
+    """Concurrent issue/refresh/revoke must not lose tokens.
+
+    Pre-fix: ``issue`` did ``tokens = self._tokens(); ...; self._save(tokens)``
+    where _tokens() and _save() each grabbed the store lock independently.
+    Two concurrent issue() calls could both read the same baseline, each
+    add their record to their own copy, and one of the writes would
+    overwrite the other — silently losing one of the just-issued tokens.
+    Post-fix: every mutation goes through StateStore.update which holds
+    the lock across read+mutate+write.
+    """
+
+    def setUp(self):
+        from server_modules import state_store, token_auth
+
+        self.tmpdir = tempfile.mkdtemp()
+        self.path = os.path.join(self.tmpdir, "state.json")
+        self.store = state_store.StateStore(self.path)
+        self.auth = token_auth.TokenAuth(self.store, default_ttl_seconds=3600)
+
+    def tearDown(self):
+        import shutil
+
+        shutil.rmtree(self.tmpdir, ignore_errors=True)
+
+    def test_concurrent_issue_preserves_all_tokens(self):
+        N = 10
+        issued = []
+        issued_lock = threading.Lock()
+        barrier = threading.Barrier(N)
+
+        def worker(i):
+            barrier.wait()  # maximise overlap
+            t = self.auth.issue("alice", device=f"device-{i}")
+            with issued_lock:
+                issued.append(t)
+
+        threads = [threading.Thread(target=worker, args=(i,)) for i in range(N)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+
+        persisted = self.store.read().get("tokens", {})
+        self.assertEqual(len(issued), N, "every worker returned a token")
+        self.assertEqual(len(persisted), N, f"all {N} tokens persisted (was {len(persisted)})")
+        lost = set(issued) - set(persisted.keys())
+        self.assertEqual(lost, set(), f"no tokens lost (lost: {lost})")
+
+    def test_concurrent_refresh_preserves_one_token_per_old(self):
+        # Each thread refreshes its own token; the result must be N
+        # distinct active tokens (the new ones) with the old ones gone.
+        N = 10
+        old_tokens = [self.auth.issue("alice", f"d{i}") for i in range(N)]
+        new_tokens = []
+        new_lock = threading.Lock()
+        barrier = threading.Barrier(N)
+
+        def worker(old):
+            barrier.wait()
+            new = self.auth.refresh(old)
+            with new_lock:
+                new_tokens.append(new)
+
+        threads = [threading.Thread(target=worker, args=(t,)) for t in old_tokens]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+
+        self.assertEqual(len([t for t in new_tokens if t]), N)
+        persisted = self.store.read().get("tokens", {})
+        self.assertEqual(len(persisted), N)
+        for old in old_tokens:
+            self.assertNotIn(old, persisted)
+        for new in new_tokens:
+            self.assertIn(new, persisted)
+
+
 class _AuthHTTPBase(unittest.TestCase):
     """Shared setUp/tearDown for HTTP auth tests.
 
