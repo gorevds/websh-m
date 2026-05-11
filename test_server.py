@@ -6801,5 +6801,88 @@ class TestVapidKeyEndpoint(_AuthHTTPBase):
             self.assertEqual(r.status, 200)
 
 
+class TestPushSubscribeEndpoint(_AuthHTTPBase):
+    PORT = 18905
+
+    def setUp(self):
+        super().setUp()
+        import json
+        import urllib.request
+
+        with urllib.request.urlopen(
+            urllib.request.Request(
+                f"http://127.0.0.1:{self.PORT}/api/auth/token",
+                method="POST",
+                data=json.dumps(
+                    {"user": "alice", "password": "secret", "device": "iphone"}
+                ).encode(),
+                headers={"Content-Type": "application/json"},
+            )
+        ) as r:
+            self.token = json.loads(r.read())["token"]
+
+    def _req(self, method, path, body=None):
+        import json
+        import urllib.error
+        import urllib.request
+
+        data = json.dumps(body).encode() if body is not None else None
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{self.PORT}{path}",
+            data=data,
+            method=method,
+            headers={
+                "Authorization": "Bearer " + self.token,
+                "Content-Type": "application/json",
+            },
+        )
+        try:
+            with urllib.request.urlopen(req) as r:
+                return r.status, json.loads(r.read() or b"{}")
+        except urllib.error.HTTPError as e:
+            return e.code, json.loads(e.read() or b"{}")
+
+    def test_subscribe_persists(self):
+        sub = {
+            "endpoint": "https://push.example/abc",
+            "keys": {"p256dh": "AAAA", "auth": "BBBB"},
+        }
+        status, body = self._req("POST", "/api/push/subscribe", sub)
+        self.assertEqual(status, 200)
+        self.assertTrue(body.get("ok"))
+
+    def test_unsubscribe(self):
+        sub = {
+            "endpoint": "https://push.example/zzz",
+            "keys": {"p256dh": "AAAA", "auth": "BBBB"},
+        }
+        self._req("POST", "/api/push/subscribe", sub)
+        status, _ = self._req("DELETE", "/api/push/subscribe", {"endpoint": sub["endpoint"]})
+        self.assertEqual(status, 200)
+
+    def test_subscribe_rejects_bad_body(self):
+        # Missing required keys
+        status, _ = self._req("POST", "/api/push/subscribe", {"endpoint": "https://x"})
+        self.assertEqual(status, 400)
+
+    def test_subscribe_requires_auth(self):
+        # No bearer
+        import urllib.error
+        import urllib.request
+
+        try:
+            urllib.request.urlopen(
+                urllib.request.Request(
+                    f"http://127.0.0.1:{self.PORT}/api/push/subscribe",
+                    method="POST",
+                    data=b"{}",
+                    headers={"Content-Type": "application/json"},
+                )
+            )
+            self.fail("expected 401")
+        except urllib.error.HTTPError as e:
+            self.assertEqual(e.code, 401)
+
+
 if __name__ == "__main__":
     unittest.main()

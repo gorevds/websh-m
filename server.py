@@ -2342,6 +2342,44 @@ class Handler(BaseHTTPRequestHandler):
             return
         self._json({"public_key": wp.public_key_b64url()})
 
+    def _handle_push_subscribe(self):
+        identity = self._check_auth()
+        if not identity or identity.get("anonymous"):
+            self.send_error(401)
+            return
+        sub = self._read_json_body()
+        endpoint = sub.get("endpoint")
+        keys = sub.get("keys") or {}
+        if not endpoint or not keys.get("p256dh") or not keys.get("auth"):
+            self._json({"error": "invalid_subscription"}, 400)
+            return
+        subs = getattr(self.server, "_push_subs", None)
+        if subs is None:
+            self._json({"error": "push_disabled"}, 503)
+            return
+        subs.add(identity["user"], identity.get("device", "?"), sub)
+        self.server._log.info(
+            "push_subscribed", user=identity["user"], device=identity.get("device")
+        )
+        self._json({"ok": True})
+
+    def _handle_push_unsubscribe(self):
+        identity = self._check_auth()
+        if not identity or identity.get("anonymous"):
+            self.send_error(401)
+            return
+        body = self._read_json_body()
+        endpoint = body.get("endpoint", "")
+        if not endpoint:
+            self._json({"error": "endpoint_required"}, 400)
+            return
+        subs = getattr(self.server, "_push_subs", None)
+        if subs is None:
+            self._json({"error": "push_disabled"}, 503)
+            return
+        subs.remove_by_endpoint(endpoint)
+        self._json({"ok": True})
+
     def _serve_static(self, filename, content_type):
         """Serve a static file from the script directory."""
         filepath = os.path.join(_SCRIPT_DIR, filename)
@@ -2384,6 +2422,15 @@ class Handler(BaseHTTPRequestHandler):
             self._handle_auth_refresh()
         elif action == "auth/logout":
             self._handle_auth_logout()
+        elif action == "push/subscribe":
+            self._handle_push_subscribe()
+        else:
+            self._json({"error": "not found"}, 404)
+
+    def do_DELETE(self):
+        action = self._resolve_action()
+        if action == "push/subscribe":
+            self._handle_push_unsubscribe()
         else:
             self._json({"error": "not found"}, 404)
 
