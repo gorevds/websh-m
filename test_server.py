@@ -6029,5 +6029,72 @@ class TestAuthTokenEndpoint(_AuthHTTPBase):
         self.assertEqual(body.get("error"), "invalid_credentials")
 
 
+class TestAuthRefresh(_AuthHTTPBase):
+    PORT = 18902
+
+    def _issue(self):
+        body, code = self._post(
+            "/api/auth/token",
+            {"user": "alice", "password": "secret", "device": "iphone"},
+        )
+        self.assertEqual(code, 200)
+        return body["token"]
+
+    def test_refresh_returns_new_token_and_invalidates_old(self):
+        old = self._issue()
+        body, code = self._post(
+            "/api/auth/refresh",
+            {},
+            headers={"Authorization": "Bearer " + old},
+        )
+        self.assertEqual(code, 200)
+        self.assertIn("token", body)
+        self.assertIn("expires_at", body)
+        self.assertNotEqual(body["token"], old)
+        # Old token must no longer refresh.
+        _, code2 = self._post(
+            "/api/auth/refresh",
+            {},
+            headers={"Authorization": "Bearer " + old},
+        )
+        self.assertEqual(code2, 401)
+
+    def test_refresh_without_bearer_returns_401(self):
+        body, code = self._post("/api/auth/refresh", {})
+        self.assertEqual(code, 401)
+        self.assertEqual(body.get("error"), "invalid_or_expired")
+
+    def test_refresh_with_garbage_returns_401(self):
+        body, code = self._post(
+            "/api/auth/refresh",
+            {},
+            headers={"Authorization": "Bearer not-a-real-token"},
+        )
+        self.assertEqual(code, 401)
+        self.assertEqual(body.get("error"), "invalid_or_expired")
+
+    def test_logout_revokes_token(self):
+        token = self._issue()
+        body, code = self._post(
+            "/api/auth/logout",
+            {},
+            headers={"Authorization": "Bearer " + token},
+        )
+        self.assertEqual(code, 200)
+        self.assertTrue(body.get("ok"))
+        # Subsequent refresh attempts with the revoked token must fail.
+        _, code2 = self._post(
+            "/api/auth/refresh",
+            {},
+            headers={"Authorization": "Bearer " + token},
+        )
+        self.assertEqual(code2, 401)
+
+    def test_logout_without_token_is_idempotent_200(self):
+        body, code = self._post("/api/auth/logout", {})
+        self.assertEqual(code, 200)
+        self.assertTrue(body.get("ok"))
+
+
 if __name__ == "__main__":
     unittest.main()

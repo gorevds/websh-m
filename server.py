@@ -2216,6 +2216,29 @@ class Handler(BaseHTTPRequestHandler):
         self.server._log.info("auth_token_issued", user=user, device=device)
         self._json({"token": token, "expires_at": rec["expires_at"]}, 200)
 
+    def _handle_auth_refresh(self):
+        token = self._bearer_token()
+        new = self.server._token_auth.refresh(token) if token else None
+        if not new:
+            # Do NOT distinguish "no token", "bad token", "expired token":
+            # all three are an information leak about a secret's lifecycle.
+            self._json({"error": "invalid_or_expired"}, 401)
+            return
+        rec = self.server._token_auth.validate(new)
+        self.server._log.info("auth_token_refreshed", user=rec["user"], device=rec["device"])
+        self._json({"token": new, "expires_at": rec["expires_at"]}, 200)
+
+    def _handle_auth_logout(self):
+        token = self._bearer_token()
+        if token:
+            # Look up identity before revoking so we can log who logged out.
+            rec = self.server._token_auth.validate(token)
+            if rec:
+                self.server._log.info("auth_logout", user=rec["user"], device=rec["device"])
+            self.server._token_auth.revoke(token)
+        # Always 200 — logout is idempotent and doesn't leak token validity.
+        self._json({"ok": True}, 200)
+
     def _serve_static(self, filename, content_type):
         """Serve a static file from the script directory."""
         filepath = os.path.join(_SCRIPT_DIR, filename)
@@ -2254,6 +2277,10 @@ class Handler(BaseHTTPRequestHandler):
             self._tmux_options()
         elif action == "auth/token":
             self._handle_auth_token()
+        elif action == "auth/refresh":
+            self._handle_auth_refresh()
+        elif action == "auth/logout":
+            self._handle_auth_logout()
         else:
             self._json({"error": "not found"}, 404)
 
