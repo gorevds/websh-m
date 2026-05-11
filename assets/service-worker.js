@@ -63,3 +63,29 @@ self.addEventListener('push', (event) => {
     })
   );
 });
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const action = event.action;
+  const data = event.notification.data || {};
+  const sessionId = data.session_id;
+
+  if (action === 'acknowledge') {
+    // Dismiss only. No window opens.
+    return;
+  }
+
+  const targetUrl = sessionId ? `/?session=${encodeURIComponent(sessionId)}` : '/';
+  event.waitUntil((async () => {
+    const wins = await self.clients.matchAll({
+      type: 'window', includeUncontrolled: true,
+    });
+    for (const w of wins) {
+      if (sessionId) {
+        w.postMessage({ type: 'focus-session', session_id: sessionId });
+      }
+      return w.focus();
+    }
+    return self.clients.openWindow(targetUrl);
+  })());
+});

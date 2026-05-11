@@ -91,6 +91,17 @@ ok(swSrc2.includes("'Open'") || swSrc2.includes('"Open"'),
 ok(swSrc2.includes("'Acknowledge'") || swSrc2.includes('"Acknowledge"'),
    'notification has Acknowledge action');
 
+// ── Task 25: notificationclick deep-link with Acknowledge handling ──
+// Re-read swSrc to pick up notificationclick handler additions.
+const swSrc3 = fs.readFileSync(path.join(REPO, 'assets', 'service-worker.js'), 'utf8');
+
+ok(swSrc3.includes("addEventListener('notificationclick'"),
+   'SW has notificationclick handler');
+ok(swSrc3.includes('openWindow') || swSrc3.includes('focus'),
+   'notificationclick focuses or opens a window');
+ok(swSrc3.includes("'acknowledge'") || swSrc3.includes('"acknowledge"'),
+   'notificationclick handles the acknowledge action explicitly');
+
 console.log(`pwa-auth: ${passed} passed, ${failed} failed`);
 if (failed) {
   console.log('failures:');
