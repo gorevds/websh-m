@@ -5826,5 +5826,39 @@ class TestAccessLogDisconnectEvents(unittest.TestCase):
         self.assertEqual(self._read_records(), [])
 
 
+class TestStateStore(unittest.TestCase):
+    def setUp(self):
+        from server_modules import state_store
+
+        self.tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".json")
+        self.tmp.close()
+        os.unlink(self.tmp.name)
+        self.store = state_store.StateStore(self.tmp.name)
+
+    def tearDown(self):
+        if os.path.exists(self.tmp.name):
+            os.unlink(self.tmp.name)
+
+    def test_empty_state_is_dict(self):
+        self.assertEqual(self.store.read(), {})
+
+    def test_set_and_get_roundtrip(self):
+        self.store.set("k", "v")
+        self.assertEqual(self.store.read()["k"], "v")
+
+    def test_persists_across_instances(self):
+        self.store.set("foo", "bar")
+        from server_modules import state_store
+
+        store2 = state_store.StateStore(self.tmp.name)
+        self.assertEqual(store2.read()["foo"], "bar")
+
+    def test_atomicity_under_serial_writes(self):
+        for i in range(50):
+            self.store.set(f"k{i}", i)
+        data = self.store.read()
+        self.assertEqual(data["k49"], 49)
+
+
 if __name__ == "__main__":
     unittest.main()
