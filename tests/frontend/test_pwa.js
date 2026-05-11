@@ -108,6 +108,33 @@ ok(html.includes('href="/assets/mobile.css"'),
 ok(html.match(/href="\/assets\/mobile\.css"[\s\S]*?media=/),
    'mobile.css has media query');
 
+// ── Task 27: quick-reply bar with ARIA labels and Ctrl-latch ────────
+const {JSDOM} = require('jsdom');
+const quickJs = fs.readFileSync(path.join(REPO, 'assets', 'mobile-quickreply.js'), 'utf8');
+const dom = new JSDOM(
+  '<!doctype html><html><body><div id="mobile-quickreply"></div></body></html>',
+  {runScripts: 'outside-only'},
+);
+const win = dom.window;
+const sent = [];
+win.websh_sendKey = s => sent.push(s);
+win.eval(quickJs);
+win.WebshQuickReply.init();
+const bar = win.document.getElementById('mobile-quickreply');
+ok(bar.children.length >= 6, 'bar has ≥6 buttons');
+const tabBtn = [...bar.children].find(b => b.textContent === 'Tab');
+ok(!!tabBtn.getAttribute('aria-label'), 'Tab button has aria-label');
+tabBtn.click();
+ok(sent.includes('\t'), 'Tab tap sends \\t');
+
+sent.length = 0;
+const ctrlBtn = [...bar.children].find(b => b.textContent === 'Ctrl');
+ctrlBtn.click();
+ok(ctrlBtn.classList.contains('latched'), 'Ctrl latches');
+win.WebshQuickReply.handleNextChar('c');
+ok(sent.includes(String.fromCharCode(3)), 'Ctrl+c sends 0x03');
+ok(!ctrlBtn.classList.contains('latched'), 'latch clears after use');
+
 console.log(`pwa-auth: ${passed} passed, ${failed} failed`);
 if (failed) {
   console.log('failures:');
