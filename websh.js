@@ -19,6 +19,137 @@ function api(action, opts) {
   return fetch(url, init).then(r => { return r.json() });
 }
 
+// ── websh-m bearer auth (Task 10) ──────────────────────────────────
+// Token persistence and a fetch wrapper that auto-injects the
+// Authorization header on API calls. Designed so the *current* websh
+// flow (which never logs in and has no token) is a transparent pass-
+// through: with no token in localStorage the wrapper is a no-op.
+//
+// Recursion safety: tryRefresh() calls the ORIGINAL fetch (_origFetch),
+// not the wrapped one. The 401-retry path also routes through
+// _origFetch and explicitly excludes /api/auth/refresh and
+// /api/auth/token from triggering a second refresh.
+const WEBSH_TOKEN_KEY = 'websh_m_token';
+const WEBSH_TOKEN_EXP_KEY = 'websh_m_token_exp';
+
+function _isApiUrl(u) {
+  // The frontend hits APIs as either '/api.php?action=...' (relative,
+  // resolved against location), '<prefix>/api.php?action=...' (when
+  // websh is mounted at a subpath), or '/api/...' (modern PWA path
+  // used by the bearer auth endpoints themselves). Treat any of those
+  // as an API call.
+  if (!u) return false;
+  return u.indexOf('/api.php') !== -1 || u.indexOf('/api/') !== -1;
+}
+
+function detectDeviceLabel() {
+  const ua = (typeof navigator !== 'undefined' && navigator.userAgent) || '';
+  if (/iPhone/.test(ua)) return 'iPhone';
+  if (/iPad/.test(ua)) return 'iPad';
+  if (/Android/.test(ua)) return 'Android';
+  return 'web';
+}
+
+function getToken() {
+  try { return localStorage.getItem(WEBSH_TOKEN_KEY); } catch(e) { return null; }
+}
+function setToken(t, expiresAt) {
+  try {
+    if (t) {
+      localStorage.setItem(WEBSH_TOKEN_KEY, t);
+      if (expiresAt) localStorage.setItem(WEBSH_TOKEN_EXP_KEY, String(expiresAt));
+    } else {
+      localStorage.removeItem(WEBSH_TOKEN_KEY);
+      localStorage.removeItem(WEBSH_TOKEN_EXP_KEY);
+    }
+  } catch(e) {}
+}
+
+// Capture the unwrapped fetch BEFORE we install the wrapper. Used by
+// tryRefresh and by the 401-retry path so we never recurse through the
+// wrapper while handling auth failures.
+const _origFetch = window.fetch.bind(window);
+
+async function loginWithCredentials(user, password) {
+  const r = await _origFetch('/api/auth/token', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({user: user, password: password, device: detectDeviceLabel()}),
+  });
+  if (!r.ok) throw new Error('login_failed');
+  const j = await r.json();
+  setToken(j.token, j.expires_at);
+  return j.token;
+}
+
+async function tryRefresh() {
+  const t = getToken();
+  if (!t) return false;
+  let r;
+  try {
+    r = await _origFetch('/api/auth/refresh', {
+      method: 'POST',
+      headers: {'Authorization': 'Bearer ' + t},
+    });
+  } catch(e) {
+    return false;
+  }
+  if (!r || !r.ok) { setToken(null); return false; }
+  const j = await r.json();
+  setToken(j.token, j.expires_at);
+  return true;
+}
+
+window.fetch = async function(input, init) {
+  const url = typeof input === 'string' ? input : (input && input.url) || '';
+  const isApi = _isApiUrl(url);
+  if (isApi) {
+    const t = getToken();
+    if (t) {
+      init = init || {};
+      // Preserve a caller-supplied Headers/object: copy into a fresh
+      // Headers instance and then set Authorization, so existing
+      // Content-Type / other headers survive.
+      const h = new Headers(init.headers || {});
+      h.set('Authorization', 'Bearer ' + t);
+      init.headers = h;
+    }
+  }
+  let r = await _origFetch(input, init);
+  // 401-retry. Skip the refresh dance for the auth endpoints
+  // themselves to avoid recursion: refreshing during a refresh is
+  // never the right move.
+  if (r && r.status === 401
+      && isApi
+      && url.indexOf('/api/auth/refresh') === -1
+      && url.indexOf('/api/auth/token') === -1) {
+    const refreshed = await tryRefresh();
+    if (refreshed) {
+      // Re-stamp the Authorization header with the new token before
+      // retrying — `init.headers` from the first attempt still holds
+      // the old bearer.
+      if (init && init.headers) {
+        const t2 = getToken();
+        if (t2) {
+          const h2 = new Headers(init.headers);
+          h2.set('Authorization', 'Bearer ' + t2);
+          init.headers = h2;
+        }
+      }
+      r = await _origFetch(input, init);
+    }
+  }
+  return r;
+};
+
+window.WebshAuth = {
+  loginWithCredentials: loginWithCredentials,
+  tryRefresh: tryRefresh,
+  getToken: getToken,
+  setToken: setToken,
+};
+// ── end websh-m bearer auth ────────────────────────────────────────
+
 // ── Pane management ─────────────────────────────────────────────────
 const panes = {};
 let activeId = null;
