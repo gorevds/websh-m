@@ -363,8 +363,19 @@ _STATIC_FILES = {
     "/websh.js": ("websh.js", "application/javascript; charset=utf-8"),
     "/assets/websh-logo.svg": ("assets/websh-logo.svg", "image/svg+xml"),
     "/assets/websh-logo-light.svg": ("assets/websh-logo-light.svg", "image/svg+xml"),
-    # TODO (Phase 6 Task 22): when index.html switches to green icons, register
-    #   websh-logo-green.svg (and any future green raster) here.
+    "/assets/websh-logo-green.svg": ("assets/websh-logo-green.svg", "image/svg+xml"),
+    "/assets/websh-logo-green-192.png": (
+        "assets/websh-logo-green-192.png",
+        "image/png",
+    ),
+    "/assets/manifest.webmanifest": (
+        "assets/manifest.webmanifest",
+        "application/manifest+json; charset=utf-8",
+    ),
+    "/assets/service-worker.js": (
+        "assets/service-worker.js",
+        "application/javascript; charset=utf-8",
+    ),
 }
 
 
@@ -2541,6 +2552,10 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-cache")
+        # Allow the service worker to control the full origin (scope "/")
+        # even though the file lives under /assets/.
+        if filename == "assets/service-worker.js":
+            self.send_header("Service-Worker-Allowed", "/")
         self.end_headers()
         self.wfile.write(data)
 

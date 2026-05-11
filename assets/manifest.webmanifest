@@ -1,0 +1,24 @@
+{
+  "name": "websh-m",
+  "short_name": "websh-m",
+  "description": "Mobile-first SSH terminal with agent push notifications.",
+  "start_url": "/?source=pwa",
+  "display": "standalone",
+  "background_color": "#0a1f0a",
+  "theme_color": "#2da64f",
+  "orientation": "any",
+  "icons": [
+    {
+      "src": "/assets/websh-logo-green.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "/assets/websh-logo-green-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

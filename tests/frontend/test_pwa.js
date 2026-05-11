@@ -1,4 +1,4 @@
-// PWA bearer-auth tests for websh.js.
+// PWA bearer-auth + PWA shell tests for websh.js and related assets.
 //
 // Static-source assertions: these check that websh.js contains the new
 // auth surface (token issue/refresh/persistence and a fetch wrapper that
@@ -36,6 +36,30 @@ ok(/_origFetch|originalFetch|nativeFetch|rawFetch/.test(js),
    'websh.js stashes the original fetch to avoid recursion');
 ok(/WebshAuth/.test(js) || /loginWithCredentials/.test(js),
    'websh.js exposes loginWithCredentials');
+
+// ── Task 22: manifest + iOS meta tags + green icon ─────────────────
+const html = fs.readFileSync(path.join(REPO, 'index.html'), 'utf8');
+
+ok(html.includes('rel="manifest"'),
+   'manifest <link> present');
+ok(html.includes('/assets/manifest.webmanifest'),
+   'manifest href correct');
+ok(html.includes('apple-mobile-web-app-capable'),
+   'iOS PWA-capable meta present');
+ok(html.includes('theme-color'),
+   'theme-color meta present');
+
+// Manifest must be valid JSON with required fields.
+const manifest = JSON.parse(
+  fs.readFileSync(path.join(REPO, 'assets', 'manifest.webmanifest'), 'utf8')
+);
+ok(manifest.name === 'websh-m', 'manifest name is websh-m');
+ok(manifest.start_url && manifest.start_url.startsWith('/'), 'manifest has start_url');
+ok(manifest.display === 'standalone', 'manifest display is standalone');
+ok(Array.isArray(manifest.icons) && manifest.icons.length > 0, 'manifest has icons');
+
+// apple-touch-icon link present
+ok(html.includes('apple-touch-icon'), 'apple-touch-icon link present');
 
 console.log(`pwa-auth: ${passed} passed, ${failed} failed`);
 if (failed) {
