@@ -144,6 +144,19 @@ ok(jsSrc.includes('WebshQuickReply.init'),
 ok(jsSrc.includes('WebshQuickReply.handleNextChar'),
    'websh.js routes keystrokes through latch check');
 
+// ── Task 29: push-subscription.js page-side helper ─────────────────
+const pushSrc = fs.readFileSync(path.join(REPO, 'assets/push-subscription.js'), 'utf8');
+ok(pushSrc.includes('Notification.requestPermission'),
+   'requests notification permission');
+ok(pushSrc.includes('pushManager'),
+   'uses PushManager');
+ok(pushSrc.includes('/api/push/vapid-key'),
+   'fetches VAPID public key');
+ok(pushSrc.includes('/api/push/subscribe'),
+   'POSTs subscription to backend');
+ok(pushSrc.includes('WebshPush'),
+   'exposes window.WebshPush');
+
 console.log(`pwa-auth: ${passed} passed, ${failed} failed`);
 if (failed) {
   console.log('failures:');
