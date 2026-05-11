@@ -6531,5 +6531,33 @@ class TestBearerAuth(_AuthHTTPBase):
         self.assertIn("version", body)
 
 
+class TestVapidKeypair(unittest.TestCase):
+    def setUp(self):
+        from server_modules import push, state_store
+
+        self.tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".json")
+        self.tmp.close()
+        os.unlink(self.tmp.name)
+        self.store = state_store.StateStore(self.tmp.name)
+        self.push = push.WebPush(self.store)
+
+    def tearDown(self):
+        if os.path.exists(self.tmp.name):
+            os.unlink(self.tmp.name)
+
+    def test_keypair_generated_on_first_call(self):
+        pub = self.push.public_key_uncompressed()
+        self.assertEqual(len(pub), 65)
+        self.assertEqual(pub[0:1], b"\x04")
+
+    def test_keypair_persists(self):
+        pub1 = self.push.public_key_uncompressed()
+        from server_modules import push, state_store
+
+        store2 = state_store.StateStore(self.tmp.name)
+        push2 = push.WebPush(store2)
+        self.assertEqual(push2.public_key_uncompressed(), pub1)
+
+
 if __name__ == "__main__":
     unittest.main()
