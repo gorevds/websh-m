@@ -1,27 +1,26 @@
 [Unit]
-Description=websh-m — mobile-first SSH terminal backend with push notifications
+Description=websh-m — mobile PWA + push for SSH agents
 After=network.target
 
 [Service]
 Type=simple
+User=websh
+Group=websh
+WorkingDirectory=/opt/websh-m
+Environment=PORT=8765 HOST=127.0.0.1
+Environment=WEBSH_M_STATE=/var/lib/websh-m/state.json
+Environment=MAX_SESSIONS=20
 ExecStart=/usr/bin/python3 /opt/websh-m/server.py
 Restart=on-failure
 RestartSec=5
 
-Environment=PORT=8765
-Environment=HOST=127.0.0.1
-Environment=SESSION_TIMEOUT=300
-Environment=MAX_SESSIONS=10
-
-User=websh
-Group=websh
-
-# Security hardening
-NoNewPrivileges=yes
+# Hardening
 ProtectSystem=strict
-ProtectHome=read-only
 PrivateTmp=yes
-ReadWritePaths=/tmp
+ReadWritePaths=/tmp /var/lib/websh-m
+NoNewPrivileges=yes
+ProtectHome=yes
+PrivateDevices=yes
 
 [Install]
 WantedBy=multi-user.target
