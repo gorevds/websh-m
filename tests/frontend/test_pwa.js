@@ -144,6 +144,27 @@ ok(jsSrc.includes('WebshQuickReply.init'),
 ok(jsSrc.includes('WebshQuickReply.handleNextChar'),
    'websh.js routes keystrokes through latch check');
 
+// ── Task 30: Per-session Notify toggle + SW focus-session listener ──
+const jsSrc30 = fs.readFileSync(path.join(REPO, 'websh.js'), 'utf8');
+ok(jsSrc30.includes('/notify-config'),
+   'websh.js calls notify-config endpoint');
+ok(jsSrc30.includes('WebshPush.subscribe'),
+   'websh.js triggers subscribe when toggle enabled');
+ok(jsSrc30.includes('on_hook'),
+   'websh.js sends on_hook field');
+ok(jsSrc30.includes('focus-session') || jsSrc30.includes('WebshPush.listen'),
+   'websh.js listens for focus-session messages from SW');
+
+// ── Task 31: Setup-push modal with Claude/Codex/Aider snippets ──────
+ok(jsSrc30.includes('openPushSetupModal'),
+   'modal opener exposed');
+ok(jsSrc30.includes('/issue-secret'),
+   'modal calls /api/sessions/<id>/issue-secret');
+ok(jsSrc30.includes('Claude') && jsSrc30.includes('Codex'),
+   'modal mentions Claude + Codex (Aider too)');
+ok(jsSrc30.includes('Aider'),
+   'modal mentions Aider');
+
 // ── Task 29: push-subscription.js page-side helper ─────────────────
 const pushSrc = fs.readFileSync(path.join(REPO, 'assets/push-subscription.js'), 'utf8');
 ok(pushSrc.includes('Notification.requestPermission'),

@@ -291,6 +291,7 @@ function createPane(container) {
       `<button class="pane-btn" onclick="triggerUpload('${id}')" title="Upload file" aria-label="Upload file" data-upload-btn="${id}" disabled>&#x2B06;</button>` +
       `<input type="file" class="h" data-upload-input="${id}" multiple onchange="handleUpload('${id}',this)">` +
       `<button class="pane-btn" onclick="triggerDownload('${id}')" title="Download file" aria-label="Download file" data-download-btn="${id}" disabled>&#x2B07;</button>` +
+      `<button class="pane-btn" onclick="(async()=>{var el=this;var enabled=!el.classList.contains('notify-on');var sid=panes['${id}']&&panes['${id}'].sid;if(!sid){alert('No active session — connect first.');return;}var ok=await toggleSessionNotify(sid,enabled);if(ok){el.classList.toggle('notify-on',enabled);el.title=enabled?'Notify when finished: ON':'Notify when finished: OFF';}})()" title="Notify when finished" aria-label="Notify when finished" data-notify-btn="${id}">&#x1F514;</button>` +
       `<button class="pane-btn" onclick="splitPane('${id}','h')" title="Split horizontal" aria-label="Split horizontal">&#x2194;</button>` +
       `<button class="pane-btn" onclick="splitPane('${id}','v')" title="Split vertical" aria-label="Split vertical">&#x2195;</button>` +
       `<button class="pane-btn close" onclick="closePane('${id}')" title="Close pane" aria-label="Close pane">&#x2715;</button>` +
@@ -2983,3 +2984,120 @@ window.websh_sendKey = function (s) {
 window.addEventListener('DOMContentLoaded', function () {
   if (window.WebshQuickReply) window.WebshQuickReply.init();
 });
+
+// ── Push notification helpers ────────────────────────────────────────
+
+// Return the active pane's server-assigned session ID, or empty string.
+function currentSessionId() {
+  var p = activeId ? panes[activeId] : null;
+  return (p && p.sid) || '';
+}
+
+// Focus the pane whose remote session matches sessionId (triggered by a
+// push-notification tap that carries the session_id payload).
+function selectTabBySessionId(sessionId) {
+  var ids = Object.keys(panes);
+  for (var i = 0; i < ids.length; i++) {
+    if (panes[ids[i]].sid === sessionId) {
+      activatePane(ids[i]);
+      return;
+    }
+  }
+}
+
+// Enable or disable push for one session.  When enabling, we first ask
+// the browser for notification permission and subscribe to the push
+// service (via window.WebshPush), then tell the server to set on_hook.
+async function toggleSessionNotify(sessionId, enabled) {
+  if (enabled) {
+    try { await window.WebshPush.subscribe(); }
+    catch (e) {
+      alert('Could not enable notifications: ' + (e.message || e));
+      return false;
+    }
+  }
+  const r = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/notify-config`, {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({on_hook: enabled}),
+  });
+  return r.ok;
+}
+
+// Wire the SW "focus-session" message so a notification tap brings the
+// right pane into view automatically.
+if (window.WebshPush) {
+  window.WebshPush.listen(function (sessionId) {
+    selectTabBySessionId(sessionId);
+  });
+} else {
+  // push-subscription.js loads with defer; attach after DOMContentLoaded.
+  window.addEventListener('DOMContentLoaded', function () {
+    if (window.WebshPush) {
+      window.WebshPush.listen(function (sessionId) {
+        selectTabBySessionId(sessionId);
+      });
+    }
+  });
+}
+
+// ── Setup-push modal (Task 31) ───────────────────────────────────────
+
+async function openPushSetupModal(sessionId) {
+  if (!sessionId) {
+    alert('Open a session first, then click Setup push.');
+    return;
+  }
+  const r = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/issue-secret`, {method: 'POST'});
+  if (!r.ok) { alert('Could not issue session secret: HTTP ' + r.status); return; }
+  const {secret} = await r.json();
+  const url = `${location.origin}/api/notify`;
+
+  const curlCmd = `curl -fsS -X POST "$WEBSH_NOTIFY_URL" -H "X-Secret: $WEBSH_NOTIFY_SECRET" -d "{\\"session_id\\":\\"$WEBSH_SESSION_ID\\",\\"type\\":\\"stop\\"}"`;
+
+  const claudeJson = JSON.stringify({
+    hooks: { Stop: [{ matcher: '', hooks: [{ type: 'command', command: curlCmd }] }] }
+  }, null, 2);
+
+  const codexHint = '# In your Codex CLI config / shell wrapper, on agent exit:\n' + curlCmd;
+  const aiderHint = '# In ~/.aider.conf.yml under post_session_command:\npost_session_command: |\n  ' + curlCmd;
+
+  // Remove any existing instance first.
+  var existing = document.getElementById('push-setup-modal');
+  if (existing) existing.remove();
+
+  const dialog = document.createElement('div');
+  dialog.id = 'push-setup-modal';
+  dialog.innerHTML = `
+    <h2>Enable agent push for this session</h2>
+    <p>Notify URL: <code>${url}</code><br>
+       Session secret: <code>${secret}</code><br>
+       The per-session secret is injected as <code>$WEBSH_NOTIFY_SECRET</code> automatically.</p>
+
+    <h3>Claude Code (~/.claude/settings.json)</h3>
+    <pre id="snippet-claude">${claudeJson.replace(/</g, '&lt;')}</pre>
+    <button data-copy="snippet-claude">Copy Claude snippet</button>
+
+    <h3>Codex CLI</h3>
+    <pre id="snippet-codex">${codexHint.replace(/</g, '&lt;')}</pre>
+    <button data-copy="snippet-codex">Copy Codex snippet</button>
+
+    <h3>Aider (~/.aider.conf.yml)</h3>
+    <pre id="snippet-aider">${aiderHint.replace(/</g, '&lt;')}</pre>
+    <button data-copy="snippet-aider">Copy Aider snippet</button>
+
+    <hr>
+    <button id="push-setup-close">Close</button>
+  `;
+  document.body.appendChild(dialog);
+
+  dialog.querySelectorAll('[data-copy]').forEach(function (btn) {
+    btn.onclick = function () {
+      var id = btn.getAttribute('data-copy');
+      navigator.clipboard.writeText(document.getElementById(id).textContent);
+    };
+  });
+  document.getElementById('push-setup-close').onclick = function () { dialog.remove(); };
+}
+
+window.openPushSetupModal = openPushSetupModal;
