@@ -6454,5 +6454,82 @@ class TestAuthRefresh(_AuthHTTPBase):
         self.assertTrue(body.get("ok"))
 
 
+class TestBearerAuth(_AuthHTTPBase):
+    """Bearer middleware gates protected routes without breaking the
+    legacy no-auth path that the current websh UI uses.
+
+    Design: _check_auth() inspects the Authorization header.
+      - Header present + valid bearer → identity, request proceeds.
+      - Header present + bad bearer   → 401 (explicit reject).
+      - Header absent                 → returns the sentinel "anonymous"
+        identity so routes that opt into legacy behavior (the existing
+        websh frontend has no bearer) still work.
+
+    Routes can then choose: "require a real identity" (reject anonymous)
+    or "allow anonymous" (the legacy default). For Task 10 we only flip
+    one route — /api/config — into the bearer-aware mode where a *bad*
+    bearer is rejected but a missing header still passes through, so the
+    existing test_config_returns_no_secrets keeps working.
+    """
+
+    PORT = 18903
+
+    def _get(self, path, headers=None):
+        from urllib.request import Request, urlopen
+
+        url = f"http://127.0.0.1:{self.PORT}{path}"
+        hdrs = {}
+        if headers:
+            hdrs.update(headers)
+        req = Request(url, headers=hdrs, method="GET")
+        try:
+            resp = urlopen(req, timeout=5)
+            return json.loads(resp.read().decode("utf-8")), resp.getcode()
+        except Exception as e:
+            if hasattr(e, "read"):
+                try:
+                    return json.loads(e.read().decode("utf-8")), e.code
+                except ValueError:
+                    return {}, e.code
+            raise
+
+    def _issue_token(self):
+        body, code = self._post(
+            "/api/auth/token",
+            {"user": "alice", "password": "secret", "device": "iphone"},
+        )
+        self.assertEqual(code, 200)
+        return body["token"]
+
+    def test_bearer_token_authenticates_protected_get(self):
+        """Valid bearer on /api/config → 200 and the config body."""
+        token = self._issue_token()
+        body, code = self._get("/api/config", headers={"Authorization": "Bearer " + token})
+        self.assertEqual(code, 200)
+        # Same shape as the no-auth path.
+        self.assertIn("version", body)
+
+    def test_bad_bearer_rejected(self):
+        """A garbage bearer is an *explicit* signal of intent. Reject."""
+        body, code = self._get("/api/config", headers={"Authorization": "Bearer not-a-token"})
+        self.assertEqual(code, 401)
+        self.assertEqual(body.get("error"), "invalid_or_expired")
+
+    def test_no_auth_still_allows_unprotected_routes(self):
+        """/api/ping is genuinely public; no auth header → 200."""
+        body, code = self._get("/api/ping")
+        self.assertEqual(code, 200)
+        self.assertTrue(body.get("ok"))
+
+    def test_existing_no_auth_flow_still_works(self):
+        """Regression: the current websh UI sends no Authorization
+        header. /api/config without any header must continue to 200 —
+        the bearer middleware only rejects when a header is present
+        AND bad."""
+        body, code = self._get("/api/config")
+        self.assertEqual(code, 200)
+        self.assertIn("version", body)
+
+
 if __name__ == "__main__":
     unittest.main()

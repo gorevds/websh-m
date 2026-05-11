@@ -2254,6 +2254,46 @@ class Handler(BaseHTTPRequestHandler):
         h = self.headers.get("Authorization", "")
         return h[7:].strip() if h.startswith("Bearer ") else ""
 
+    # Sentinel identity returned by _check_auth() when no Authorization
+    # header is present. Distinct from None (which means "header present
+    # but invalid"), so routes can choose to allow legacy unauthenticated
+    # callers while still rejecting bad bearers.
+    _ANON_IDENTITY = {"user": None, "device": "anonymous", "anonymous": True}
+
+    def _check_auth(self):
+        """Return an identity dict {user, device, ...} or None.
+
+        Semantics:
+          * Authorization: Bearer <good>  → real identity, request proceeds.
+          * Authorization: Bearer <bad>   → None (the route must reject).
+          * No Authorization header       → the _ANON_IDENTITY sentinel.
+
+        websh.git has no cookie/session middleware — SSH credentials at
+        /api/connect are the only existing auth boundary, and every
+        other route is reachable by any caller on the network. The
+        anonymous sentinel preserves that legacy behavior for routes
+        that opt into it (callers can branch on identity['anonymous']),
+        while a present-but-invalid bearer is treated as an explicit
+        rejection signal (a fresh bearer-aware client should know its
+        token is bad and re-authenticate, not silently degrade to the
+        anonymous tier).
+        """
+        h = self.headers.get("Authorization", "")
+        if not h:
+            return dict(self._ANON_IDENTITY)
+        token = self._bearer_token()
+        if not token:
+            # Authorization header present but not a Bearer scheme we
+            # speak. Treat as explicit reject rather than legacy fall-
+            # through; otherwise "Authorization: Basic ..." would be
+            # silently downgraded to anonymous, which is surprising.
+            return None
+        auth = getattr(self.server, "_token_auth", None)
+        identity = auth.validate(token) if auth else None
+        if identity:
+            return identity
+        return None
+
     def _handle_auth_token(self):
         body = self._read_json_body()
         user = body.get("user", "") if isinstance(body.get("user", ""), str) else ""
@@ -2350,6 +2390,16 @@ class Handler(BaseHTTPRequestHandler):
         elif action == "stream":
             self._stream()
         elif action == "config":
+            # Bearer-aware gate: no Authorization header → legacy path
+            # (current desktop websh doesn't send one). Bearer present
+            # → must validate, otherwise reject with 401. This is the
+            # first protected route in the migration; later tasks can
+            # tighten it to require_real_identity() once the frontend
+            # always logs in.
+            identity = self._check_auth()
+            if identity is None:
+                self._json({"error": "invalid_or_expired"}, 401)
+                return
             self._json(config_public())
         elif action == "ping":
             self._json({"ok": True, "version": __version__})
