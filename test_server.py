@@ -5936,5 +5936,98 @@ class TestTokenAuth(unittest.TestCase):
         self.assertIsNone(self.auth.validate(t))
 
 
+class _AuthHTTPBase(unittest.TestCase):
+    """Shared setUp/tearDown for HTTP auth tests.
+
+    Starts a real server on a random port with a websh.json that defines a
+    single app-level user (alice / secret). The server's state.json lives
+    in a tmpdir for isolation; WEBSH_M_STATE selects it before Server is
+    instantiated. Each test class subclass picks its own port.
+    """
+
+    PORT = 18900
+    USERS = [{"name": "alice", "password": "secret"}]
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmpdir = tempfile.mkdtemp()
+        cfg_path = os.path.join(cls.tmpdir, "websh.json")
+        with open(cfg_path, "w") as f:
+            json.dump({"users": cls.USERS}, f)
+        cls._prev_config = os.environ.get("WEBSH_CONFIG")
+        cls._prev_state = os.environ.get("WEBSH_M_STATE")
+        os.environ["WEBSH_CONFIG"] = cfg_path
+        os.environ["WEBSH_M_STATE"] = os.path.join(cls.tmpdir, "state.json")
+        server._config_cache = None
+        server._config_mtime = 0
+
+        server.PORT = cls.PORT
+        server.HOST = "127.0.0.1"
+        cls.httpd = server.Server(("127.0.0.1", cls.PORT), server.Handler)
+        cls.thread = threading.Thread(target=cls.httpd.serve_forever, daemon=True)
+        cls.thread.start()
+        time.sleep(0.2)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.httpd.shutdown()
+        cls.httpd.server_close()
+        for k, prev in (
+            ("WEBSH_CONFIG", cls._prev_config),
+            ("WEBSH_M_STATE", cls._prev_state),
+        ):
+            if prev is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = prev
+        server._config_cache = None
+        server._config_mtime = 0
+        import shutil
+
+        shutil.rmtree(cls.tmpdir, ignore_errors=True)
+
+    def _post(self, path, body, headers=None):
+        from urllib.request import Request, urlopen
+
+        url = f"http://127.0.0.1:{self.PORT}{path}"
+        data = json.dumps(body).encode("utf-8")
+        hdrs = {"Content-Type": "application/json"}
+        if headers:
+            hdrs.update(headers)
+        req = Request(url, data=data, headers=hdrs, method="POST")
+        try:
+            resp = urlopen(req, timeout=5)
+            return json.loads(resp.read().decode("utf-8")), resp.getcode()
+        except Exception as e:
+            if hasattr(e, "read"):
+                try:
+                    return json.loads(e.read().decode("utf-8")), e.code
+                except ValueError:
+                    return {}, e.code
+            raise
+
+
+class TestAuthTokenEndpoint(_AuthHTTPBase):
+    PORT = 18901
+
+    def test_correct_credentials_returns_token(self):
+        body, code = self._post(
+            "/api/auth/token",
+            {"user": "alice", "password": "secret", "device": "iphone"},
+        )
+        self.assertEqual(code, 200)
+        self.assertIn("token", body)
+        self.assertIn("expires_at", body)
+        self.assertGreater(len(body["token"]), 32)
+
+    def test_wrong_password_returns_401(self):
+        body, code = self._post(
+            "/api/auth/token",
+            {"user": "alice", "password": "wrong", "device": "iphone"},
+        )
+        self.assertEqual(code, 401)
+        self.assertEqual(body.get("error"), "invalid_credentials")
+
+
 if __name__ == "__main__":
     unittest.main()

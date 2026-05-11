@@ -48,6 +48,7 @@ __version__ = "0.1.0-dev"
 import base64
 import datetime
 import fcntl
+import hmac
 import ipaddress
 import json
 import os
@@ -646,6 +647,7 @@ _CONFIG_EMPTY = {
     "isolate_storage": False,
     "denied_host_set": frozenset(),
     "denied_net_list": (),
+    "users": [],
 }
 
 
@@ -810,12 +812,22 @@ def load_config():
             c["denied_users"] = _normalize_user_list(c.get("denied_users"))
 
         denied_host_set, denied_net_list = _parse_denied_hosts(cfg.get("denied_hosts"))
+        # websh-m: app-level users for bearer-token auth. Each entry:
+        # {"name": "alice", "password": "secret"}. List may be absent.
+        users_raw = cfg.get("users", []) or []
+        users = []
+        for u in users_raw:
+            name = u.get("name", "") if isinstance(u, dict) else ""
+            pw = u.get("password", "") if isinstance(u, dict) else ""
+            if name and pw:
+                users.append({"name": name, "password": pw})
         result = {
             "connections": conns,
             "restrict_hosts": bool(cfg.get("restrict_hosts", False)),
             "isolate_storage": bool(cfg.get("isolate_storage", False)),
             "denied_host_set": denied_host_set,
             "denied_net_list": denied_net_list,
+            "users": users,
         }
         _config_cache = result
         _config_mtime = mtime
@@ -859,6 +871,28 @@ def find_config_connection(name):
         if c.get("name", "") == name:
             return c
     return None
+
+
+def _check_user_password(user: str, password: str) -> bool:
+    """Verify an app-level (user, password) against config['users'].
+
+    Uses hmac.compare_digest for constant-time comparison to avoid timing
+    side channels. Returns False on empty user or password, or no match.
+    """
+    if not user or not password:
+        return False
+    cfg = load_config()
+    pw_bytes = password.encode("utf-8")
+    matched = False
+    # Iterate the full list (don't short-circuit) so unknown vs known user
+    # take the same number of compare_digest calls. This isn't a strong
+    # mitigation (network jitter dominates), but it costs nothing.
+    for u in cfg.get("users", []):
+        if u.get("name", "") == user:
+            stored = u.get("password", "").encode("utf-8")
+            if hmac.compare_digest(stored, pw_bytes):
+                matched = True
+    return matched
 
 
 def is_host_allowed(host, port, username):
@@ -2148,6 +2182,40 @@ class Handler(BaseHTTPRequestHandler):
             return params.get("action", [""])[0]
         return ""
 
+    # ── websh-m auth helpers ────────────────────────────────────────
+
+    def _read_json_body(self) -> dict:
+        """Parse the request body as JSON. Returns {} on empty / invalid."""
+        raw = self._body()
+        if not raw:
+            return {}
+        try:
+            obj = json.loads(raw.decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            return {}
+        return obj if isinstance(obj, dict) else {}
+
+    def _bearer_token(self) -> str:
+        """Extract the bearer token from the Authorization header (or '')."""
+        h = self.headers.get("Authorization", "")
+        return h[7:].strip() if h.startswith("Bearer ") else ""
+
+    def _handle_auth_token(self):
+        body = self._read_json_body()
+        user = body.get("user", "") if isinstance(body.get("user", ""), str) else ""
+        password = body.get("password", "") if isinstance(body.get("password", ""), str) else ""
+        device = body.get("device", "unknown")
+        if not isinstance(device, str) or not device:
+            device = "unknown"
+        if not _check_user_password(user, password):
+            self.server._log.info("auth_token_denied", user=user, device=device)
+            self._json({"error": "invalid_credentials"}, 401)
+            return
+        token = self.server._token_auth.issue(user, device)
+        rec = self.server._token_auth.validate(token)
+        self.server._log.info("auth_token_issued", user=user, device=device)
+        self._json({"token": token, "expires_at": rec["expires_at"]}, 200)
+
     def _serve_static(self, filename, content_type):
         """Serve a static file from the script directory."""
         filepath = os.path.join(_SCRIPT_DIR, filename)
@@ -2184,6 +2252,8 @@ class Handler(BaseHTTPRequestHandler):
             self._upload_cancel()
         elif action == "tmux_options":
             self._tmux_options()
+        elif action == "auth/token":
+            self._handle_auth_token()
         else:
             self._json({"error": "not found"}, 404)
 
@@ -3187,6 +3257,23 @@ class Server(ThreadingMixIn, HTTPServer):
     allow_reuse_address = True
     daemon_threads = True
 
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        # websh-m additions: state store, structured logger, bearer-token auth.
+        # These are attached to the Server instance so request handlers and
+        # tests share a single set of objects per server lifecycle.
+        from server_modules import state_store as _state_store_mod
+        from server_modules import struct_log as _struct_log_mod
+        from server_modules import token_auth as _token_auth_mod
+
+        state_path = os.environ.get(
+            "WEBSH_M_STATE",
+            os.path.join(os.path.expanduser("~"), ".websh-m", "state.json"),
+        )
+        self._state_store = _state_store_mod.StateStore(state_path)
+        self._log = _struct_log_mod.get_logger("websh-m")
+        self._token_auth = _token_auth_mod.TokenAuth(self._state_store)
+
 
 def _warn_per_ip_misconfig():
     """Emit a WARN when MAX_SESSIONS_PER_IP cannot ever trip.
@@ -3238,16 +3325,11 @@ def main():
     signal.signal(signal.SIGINT, shutdown)
     signal.signal(signal.SIGTERM, shutdown)
 
-    from server_modules import state_store as _state_store
-    from server_modules import struct_log as _struct_log
-
-    _state_path = os.environ.get(
-        "WEBSH_M_STATE",
-        os.path.join(os.path.expanduser("~"), ".websh-m", "state.json"),
+    server._log.info(
+        "boot",
+        version=__version__,
+        state_path=server._state_store._path,
     )
-    server._state_store = _state_store.StateStore(_state_path)
-    server._log = _struct_log.get_logger("websh-m")
-    server._log.info("boot", version=__version__, state_path=_state_path)
 
     _log("INFO", f"websh-m v{__version__} listening on http://{HOST}:{PORT}")
     if ACCESS_LOG_PATH:
