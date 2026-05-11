@@ -339,6 +339,8 @@ _STATIC_FILES = {
     "/websh.js": ("websh.js", "application/javascript; charset=utf-8"),
     "/assets/websh-logo.svg": ("assets/websh-logo.svg", "image/svg+xml"),
     "/assets/websh-logo-light.svg": ("assets/websh-logo-light.svg", "image/svg+xml"),
+    # TODO (Phase 6 Task 22): when index.html switches to green icons, register
+    #   websh-logo-green.svg (and any future green raster) here.
 }
 
 
@@ -766,7 +768,7 @@ def load_config():
                   but only when no fixed username is set on the entry.
     """
     global _config_cache, _config_mtime
-    path = os.environ.get("WEBSH_CONFIG", "")
+    path = os.environ.get("WEBSH_M_CONFIG") or os.environ.get("WEBSH_CONFIG", "")
     if not path or not os.path.isfile(path):
         return _CONFIG_EMPTY
     try:
