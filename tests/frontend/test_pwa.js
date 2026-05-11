@@ -61,6 +61,23 @@ ok(Array.isArray(manifest.icons) && manifest.icons.length > 0, 'manifest has ico
 // apple-touch-icon link present
 ok(html.includes('apple-touch-icon'), 'apple-touch-icon link present');
 
+// ── Task 23: service worker with versioned offline app-shell ───────
+const swSrc = fs.readFileSync(path.join(REPO, 'assets', 'service-worker.js'), 'utf8');
+
+ok(swSrc.includes("addEventListener('install'"),
+   'SW has install handler');
+ok(swSrc.includes("addEventListener('activate'"),
+   'SW has activate handler');
+ok(swSrc.includes("addEventListener('fetch'"),
+   'SW has fetch handler for offline app-shell');
+ok(swSrc.includes('SW_VERSION') || swSrc.includes('CACHE_VERSION'),
+   'SW has a versioned cache name');
+
+// websh.js registers the service worker on load
+const jsUpdated = fs.readFileSync(path.join(REPO, 'websh.js'), 'utf8');
+ok(jsUpdated.includes('serviceWorker') && jsUpdated.includes('register'),
+   'websh.js registers the service worker');
+
 console.log(`pwa-auth: ${passed} passed, ${failed} failed`);
 if (failed) {
   console.log('failures:');

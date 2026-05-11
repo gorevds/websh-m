@@ -1,5 +1,13 @@
 // websh.js — frontend logic for websh terminal
 
+// ── Service Worker registration (Phase 6 Task 23) ─────────────────
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('/assets/service-worker.js', { scope: '/' })
+      .catch((err) => console.warn('SW registration failed:', err));
+  });
+}
+
 // ── Storage isolation ──────────────────────────────────────────────
 // When isolate_storage is enabled, saved connections are scoped to the URL path
 // so multiple websh instances on the same origin don't share connections.
