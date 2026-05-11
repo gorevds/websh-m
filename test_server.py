@@ -6713,5 +6713,70 @@ class TestPushSend(unittest.TestCase):
         self.assertEqual(cleaned, ["https://push.example/abc"])
 
 
+class TestPushSubs(unittest.TestCase):
+    def setUp(self):
+        from server_modules import push_subs, state_store
+
+        self.tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".json")
+        self.tmp.close()
+        os.unlink(self.tmp.name)
+        self.store = state_store.StateStore(self.tmp.name)
+        self.subs = push_subs.PushSubs(self.store)
+
+    def tearDown(self):
+        if os.path.exists(self.tmp.name):
+            os.unlink(self.tmp.name)
+
+    def test_add_and_list(self):
+        sub = {"endpoint": "https://p/a", "keys": {"p256dh": "P", "auth": "A"}}
+        self.subs.add("alice", "iphone", sub)
+        out = self.subs.list_for_user("alice")
+        self.assertEqual(len(out), 1)
+
+    def test_dedup_by_endpoint(self):
+        sub = {"endpoint": "https://p/a", "keys": {"p256dh": "P", "auth": "A"}}
+        self.subs.add("alice", "iphone", sub)
+        self.subs.add("alice", "iphone", sub)
+        self.assertEqual(len(self.subs.list_for_user("alice")), 1)
+
+    def test_remove_by_endpoint(self):
+        sub = {"endpoint": "https://p/a", "keys": {"p256dh": "P", "auth": "A"}}
+        self.subs.add("alice", "iphone", sub)
+        self.subs.remove_by_endpoint("https://p/a")
+        self.assertEqual(self.subs.list_for_user("alice"), [])
+
+    def test_concurrent_add_preserves_all_subs(self):
+        """Regression: ``add()`` must read-modify-write under one lock.
+
+        Two concurrent ``add()`` calls with the racy
+        ``read(); modify; write()`` pattern would each read the same
+        baseline, append their own record to their own copy, and one
+        of the writes would overwrite the other — silently losing
+        subscriptions. This mirrors the bug we caught in Phase 2's
+        ``TestTokenAuthRace``.
+        """
+        N = 10
+        barrier = threading.Barrier(N)
+
+        def worker(i):
+            barrier.wait()  # maximise overlap
+            sub = {
+                "endpoint": f"https://p/{i}",
+                "keys": {"p256dh": f"P{i}", "auth": f"A{i}"},
+            }
+            self.subs.add("alice", f"device-{i}", sub)
+
+        threads = [threading.Thread(target=worker, args=(i,)) for i in range(N)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+
+        persisted = self.subs.list_for_user("alice")
+        endpoints = {s["subscription"]["endpoint"] for s in persisted}
+        self.assertEqual(len(persisted), N, f"all {N} subs persisted (was {len(persisted)})")
+        self.assertEqual(endpoints, {f"https://p/{i}" for i in range(N)})
+
+
 if __name__ == "__main__":
     unittest.main()
