@@ -12,6 +12,9 @@ import json
 import os
 import struct
 import time
+import urllib.error
+import urllib.request
+from urllib.parse import urlparse
 
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
@@ -148,3 +151,70 @@ class WebPush:
         rs = 4096
         header = salt + struct.pack("!IB", rs, len(eph_pub)) + eph_pub
         return header + ciphertext
+
+    def _http_post_default(self, url, body, headers):
+        req = urllib.request.Request(url, data=body, method="POST", headers=headers)
+        try:
+            with urllib.request.urlopen(req, timeout=10) as r:
+                return r.status, r.read().decode("utf-8", "replace")
+        except urllib.error.HTTPError as e:
+            return e.code, e.read().decode("utf-8", "replace")
+        except Exception:
+            return 599, ""  # network error
+
+    def send(
+        self,
+        subscription: dict,
+        payload,
+        ttl: int = 60,
+        on_subscription_gone=None,
+        _post=None,
+        _sleep=time.sleep,
+    ) -> int:
+        """Encrypt and POST ``payload`` to ``subscription['endpoint']``.
+
+        Retries on 5xx, 408, and 429 with backoffs ``[1, 5, 30]`` seconds.
+        Returns the last HTTP status seen. 404/410 are treated as a gone
+        subscription: ``on_subscription_gone(endpoint)`` is invoked (if
+        provided) and the status is returned without further retries.
+        Other 4xx are permanent — returned immediately without retry.
+        """
+        endpoint = subscription["endpoint"]
+        u = urlparse(endpoint)
+        origin = f"{u.scheme}://{u.netloc}"
+        jwt = self._vapid_jwt(origin)
+
+        if isinstance(payload, dict):
+            payload_bytes = json.dumps(payload).encode("utf-8")
+        elif isinstance(payload, str):
+            payload_bytes = payload.encode("utf-8")
+        else:
+            payload_bytes = bytes(payload)
+
+        body = self._encrypt(subscription, payload_bytes)
+        headers = {
+            "Content-Encoding": "aes128gcm",
+            "Content-Type": "application/octet-stream",
+            "TTL": str(ttl),
+            "Authorization": f"vapid t={jwt}, k={self.public_key_b64url()}",
+        }
+        post = _post or self._http_post_default
+
+        backoffs = [1, 5, 30]
+        last_status = 0
+        for wait in backoffs + [None]:
+            status, _body = post(endpoint, body, headers)
+            last_status = status
+            if status in (404, 410):
+                if on_subscription_gone:
+                    on_subscription_gone(endpoint)
+                return status
+            if 200 <= status < 300:
+                return status
+            if 400 <= status < 500 and status != 408 and status != 429:
+                # Permanent client error — do not retry.
+                return status
+            if wait is None:
+                break  # out of retries
+            _sleep(wait)
+        return last_status

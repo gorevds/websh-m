@@ -6633,5 +6633,85 @@ class TestPushEncrypt(unittest.TestCase):
         self.assertEqual(blob[16 + 4], 65)
 
 
+class TestPushSend(unittest.TestCase):
+    def setUp(self):
+        from server_modules import push, state_store
+
+        self.tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".json")
+        self.tmp.close()
+        os.unlink(self.tmp.name)
+        self.store = state_store.StateStore(self.tmp.name)
+        self.push = push.WebPush(self.store)
+
+        from cryptography.hazmat.primitives import serialization
+        from cryptography.hazmat.primitives.asymmetric import ec
+
+        recv = ec.generate_private_key(ec.SECP256R1())
+        recv_pub = recv.public_key().public_bytes(
+            encoding=serialization.Encoding.X962,
+            format=serialization.PublicFormat.UncompressedPoint,
+        )
+        self.sub = {
+            "endpoint": "https://push.example/abc",
+            "keys": {
+                "p256dh": base64.urlsafe_b64encode(recv_pub).rstrip(b"=").decode(),
+                "auth": base64.urlsafe_b64encode(b"\x22" * 16).rstrip(b"=").decode(),
+            },
+        }
+
+    def tearDown(self):
+        if os.path.exists(self.tmp.name):
+            os.unlink(self.tmp.name)
+
+    def test_send_calls_post_with_vapid(self):
+        captured = {}
+
+        def fake_post(url, body, headers):
+            captured.update({"url": url, "body": body, "headers": headers})
+            return 201, ""
+
+        status = self.push.send(self.sub, {"msg": "hi"}, _post=fake_post, _sleep=lambda s: None)
+        self.assertEqual(status, 201)
+        self.assertEqual(captured["headers"]["Content-Encoding"], "aes128gcm")
+        self.assertIn("Authorization", captured["headers"])
+
+    def test_send_retries_on_5xx(self):
+        calls = []
+
+        def flaky(url, body, headers):
+            calls.append(1)
+            return (503, "service unavailable") if len(calls) < 3 else (201, "")
+
+        status = self.push.send(self.sub, {"msg": "hi"}, _post=flaky, _sleep=lambda s: None)
+        self.assertEqual(len(calls), 3)
+        self.assertEqual(status, 201)
+
+    def test_send_gives_up_after_max_retries(self):
+        def always_fail(url, body, headers):
+            return 503, "service unavailable"
+
+        status = self.push.send(self.sub, {"msg": "hi"}, _post=always_fail, _sleep=lambda s: None)
+        self.assertEqual(status, 503)
+
+    def test_send_invokes_cleanup_on_410(self):
+        cleaned = []
+
+        def on_410(endpoint):
+            cleaned.append(endpoint)
+
+        def post_410(url, body, headers):
+            return 410, "gone"
+
+        status = self.push.send(
+            self.sub,
+            {"msg": "hi"},
+            _post=post_410,
+            _sleep=lambda s: None,
+            on_subscription_gone=on_410,
+        )
+        self.assertEqual(status, 410)
+        self.assertEqual(cleaned, ["https://push.example/abc"])
+
+
 if __name__ == "__main__":
     unittest.main()
