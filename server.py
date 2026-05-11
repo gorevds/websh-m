@@ -3343,6 +3343,18 @@ class Server(ThreadingMixIn, HTTPServer):
         # websh-m additions: state store, structured logger, bearer-token auth.
         # These are attached to the Server instance so request handlers and
         # tests share a single set of objects per server lifecycle.
+        #
+        # ``WEBSH_M_DISABLE_STATE=1`` opts out of persistence initialisation.
+        # Used by tests that instantiate Server() purely for its HTTP surface
+        # (TestHTTPApi, TestPromptConnectHTTP, …) so they don't create a
+        # ~/.websh-m/state.json on developer machines or in CI. Production
+        # never sets this — the default path stays the eager init.
+        if os.environ.get("WEBSH_M_DISABLE_STATE") == "1":
+            self._state_store = None
+            self._log = None
+            self._token_auth = None
+            return
+
         from server_modules import state_store as _state_store_mod
         from server_modules import struct_log as _struct_log_mod
         from server_modules import token_auth as _token_auth_mod

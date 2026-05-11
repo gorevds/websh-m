@@ -15,6 +15,14 @@ import unittest
 import unittest.mock
 import uuid
 
+# Disable persistent state initialisation in Server.__init__ by default
+# for all tests. Tests that need auth (the _AuthHTTPBase subclasses)
+# selectively clear this flag in setUpClass so they get a real
+# StateStore at the tmpdir they've already set up via WEBSH_M_STATE.
+# Without this, every non-auth Server() instantiation would create
+# ~/.websh-m/state.json on developer machines and in CI.
+os.environ.setdefault("WEBSH_M_DISABLE_STATE", "1")
+
 # Import server module
 sys.path.insert(0, os.path.dirname(__file__))
 import server
@@ -6065,6 +6073,67 @@ class TestStateStoreFilePermissions(unittest.TestCase):
         self.assertEqual(os.stat(self.path).st_mode & 0o777, 0o600)
 
 
+class TestNoStatePollution(unittest.TestCase):
+    """Server() must honour WEBSH_M_DISABLE_STATE=1.
+
+    Without the flag a fresh ``Server(("127.0.0.1", port), Handler)``
+    eagerly initialises StateStore at ``~/.websh-m/state.json``,
+    polluting developer homes from non-auth tests. With the flag set
+    the persistence sub-system stays None.
+    """
+
+    def test_disable_state_env_skips_state_store(self):
+        prev = os.environ.get("WEBSH_M_DISABLE_STATE")
+        os.environ["WEBSH_M_DISABLE_STATE"] = "1"
+        try:
+            # Pick a port we won't actually serve on; HTTPServer.__init__
+            # binds it, so use any free port and close immediately.
+            httpd = server.Server(("127.0.0.1", 0), server.Handler)
+            try:
+                self.assertIsNone(httpd._state_store)
+                self.assertIsNone(httpd._token_auth)
+                self.assertIsNone(httpd._log)
+            finally:
+                httpd.server_close()
+        finally:
+            if prev is None:
+                os.environ.pop("WEBSH_M_DISABLE_STATE", None)
+            else:
+                os.environ["WEBSH_M_DISABLE_STATE"] = prev
+
+    def test_no_home_state_created_when_disabled(self):
+        # Sanity: with the flag set, instantiating Server must not create
+        # ~/.websh-m/state.json even if it would otherwise default there.
+        # We don't poke at the real home dir here (CI hostility); instead
+        # redirect HOME to a tmp path and confirm the dir stays empty.
+        tmp_home = tempfile.mkdtemp(prefix="websh-m-fakehome-")
+        try:
+            prev_home = os.environ.get("HOME")
+            prev_disable = os.environ.get("WEBSH_M_DISABLE_STATE")
+            os.environ["HOME"] = tmp_home
+            os.environ["WEBSH_M_DISABLE_STATE"] = "1"
+            try:
+                httpd = server.Server(("127.0.0.1", 0), server.Handler)
+                httpd.server_close()
+                self.assertFalse(
+                    os.path.exists(os.path.join(tmp_home, ".websh-m")),
+                    "WEBSH_M_DISABLE_STATE must skip mkdir of ~/.websh-m",
+                )
+            finally:
+                if prev_home is None:
+                    os.environ.pop("HOME", None)
+                else:
+                    os.environ["HOME"] = prev_home
+                if prev_disable is None:
+                    os.environ.pop("WEBSH_M_DISABLE_STATE", None)
+                else:
+                    os.environ["WEBSH_M_DISABLE_STATE"] = prev_disable
+        finally:
+            import shutil
+
+            shutil.rmtree(tmp_home, ignore_errors=True)
+
+
 class TestStructLog(unittest.TestCase):
     def test_emits_json_line(self):
         import io
@@ -6240,8 +6309,12 @@ class _AuthHTTPBase(unittest.TestCase):
             json.dump({"users": cls.USERS}, f)
         cls._prev_config = os.environ.get("WEBSH_CONFIG")
         cls._prev_state = os.environ.get("WEBSH_M_STATE")
+        cls._prev_disable = os.environ.get("WEBSH_M_DISABLE_STATE")
         os.environ["WEBSH_CONFIG"] = cfg_path
         os.environ["WEBSH_M_STATE"] = os.path.join(cls.tmpdir, "state.json")
+        # Auth tests need a real StateStore — clear the module-level
+        # disable flag for the duration of the class.
+        os.environ.pop("WEBSH_M_DISABLE_STATE", None)
         server._config_cache = None
         server._config_mtime = 0
 
@@ -6259,6 +6332,7 @@ class _AuthHTTPBase(unittest.TestCase):
         for k, prev in (
             ("WEBSH_CONFIG", cls._prev_config),
             ("WEBSH_M_STATE", cls._prev_state),
+            ("WEBSH_M_DISABLE_STATE", cls._prev_disable),
         ):
             if prev is None:
                 os.environ.pop(k, None)
