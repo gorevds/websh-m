@@ -6596,5 +6596,42 @@ class TestVapidJwt(unittest.TestCase):
         self.assertEqual(payload["sub"], "mailto:a@b.com")
 
 
+class TestPushEncrypt(unittest.TestCase):
+    def setUp(self):
+        from server_modules import push, state_store
+
+        self.tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".json")
+        self.tmp.close()
+        os.unlink(self.tmp.name)
+        self.store = state_store.StateStore(self.tmp.name)
+        self.push = push.WebPush(self.store)
+
+    def tearDown(self):
+        if os.path.exists(self.tmp.name):
+            os.unlink(self.tmp.name)
+
+    def test_encrypt_produces_non_empty_blob(self):
+        from cryptography.hazmat.primitives import serialization
+        from cryptography.hazmat.primitives.asymmetric import ec
+
+        recv = ec.generate_private_key(ec.SECP256R1())
+        recv_pub = recv.public_key().public_bytes(
+            encoding=serialization.Encoding.X962,
+            format=serialization.PublicFormat.UncompressedPoint,
+        )
+        sub = {
+            "endpoint": "https://push.example/abc",
+            "keys": {
+                "p256dh": base64.urlsafe_b64encode(recv_pub).rstrip(b"=").decode(),
+                "auth": base64.urlsafe_b64encode(b"\x11" * 16).rstrip(b"=").decode(),
+            },
+        }
+        blob = self.push._encrypt(sub, b"hello")
+        # header (16 salt + 4 rs + 1 idlen + 65 keyid) + ciphertext (>= 1 + 16 tag).
+        self.assertGreater(len(blob), 16 + 4 + 1 + 65 + 16)
+        # Spot-check the header shape: idlen byte must equal 65 (P-256 uncompressed).
+        self.assertEqual(blob[16 + 4], 65)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -9,11 +9,15 @@ This module is built up across Phase 3 tasks 11–14:
 
 import base64
 import json
+import os
+import struct
 import time
 
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric import utils as asym_utils
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 
 def _b64url(b: bytes) -> bytes:
@@ -94,3 +98,53 @@ class WebPush:
         r, s = asym_utils.decode_dss_signature(der_sig)
         raw_sig = r.to_bytes(32, "big") + s.to_bytes(32, "big")
         return (signing_input + b"." + _b64url(raw_sig)).decode("ascii")
+
+    def _encrypt(self, subscription: dict, payload_bytes: bytes) -> bytes:
+        """Encrypt ``payload_bytes`` for the receiver per RFC 8291.
+
+        Output is a single aes128gcm record:
+
+            header = salt(16) || rs(uint32 BE) || idlen(1) || keyid(=eph_pub)
+            body   = AES-128-GCM(cek, nonce, plaintext || 0x02)
+
+        The 0x02 byte after the plaintext is the final-record padding
+        delimiter required by aes128gcm (0x01 is for non-final records,
+        which we never emit since rs >> any payload we send).
+        """
+        recv_pub = _b64url_decode(subscription["keys"]["p256dh"])
+        auth_secret = _b64url_decode(subscription["keys"]["auth"])
+
+        eph = ec.generate_private_key(ec.SECP256R1())
+        eph_pub = eph.public_key().public_bytes(
+            encoding=serialization.Encoding.X962,
+            format=serialization.PublicFormat.UncompressedPoint,
+        )
+
+        recv_pub_obj = ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), recv_pub)
+        ecdh_secret = eph.exchange(ec.ECDH(), recv_pub_obj)
+
+        info = b"WebPush: info\x00" + recv_pub + eph_pub
+        prk_key = HKDF(algorithm=hashes.SHA256(), length=32, salt=auth_secret, info=info).derive(
+            ecdh_secret
+        )
+
+        salt = os.urandom(16)
+        cek = HKDF(
+            algorithm=hashes.SHA256(),
+            length=16,
+            salt=salt,
+            info=b"Content-Encoding: aes128gcm\x00",
+        ).derive(prk_key)
+        nonce = HKDF(
+            algorithm=hashes.SHA256(),
+            length=12,
+            salt=salt,
+            info=b"Content-Encoding: nonce\x00",
+        ).derive(prk_key)
+
+        plaintext = payload_bytes + b"\x02"
+        ciphertext = AESGCM(cek).encrypt(nonce, plaintext, None)
+
+        rs = 4096
+        header = salt + struct.pack("!IB", rs, len(eph_pub)) + eph_pub
+        return header + ciphertext
