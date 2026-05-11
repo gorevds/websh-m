@@ -355,6 +355,11 @@ function createPane(container) {
   // Terminal events
   term.onData(d => {
     if (!p.sid) return;
+    if (window.WebshQuickReply &&
+        d.length === 1 &&
+        window.WebshQuickReply.handleNextChar(d)) {
+      return;
+    }
     queueInput(p, d);
   });
   term.onBinary(d => { if(p.sid) queueInput(p,d) });
@@ -2964,3 +2969,17 @@ function tryRestoreSessions() {
 loadServerConfig();
 renderSaved();
 focusFirst();
+
+// ── Mobile quick-reply integration ──────────────────────────────────
+// Expose a direct-send helper so the quick-reply bar can push keystrokes
+// into the active pane without going through xterm's onData pipeline.
+window.websh_sendKey = function (s) {
+  var p = activeId ? panes[activeId] : null;
+  if (p && p.sid) queueInput(p, s);
+};
+
+// Boot the bar once the DOM is ready (it may already be ready here, but
+// the event-listener form is safe both ways).
+window.addEventListener('DOMContentLoaded', function () {
+  if (window.WebshQuickReply) window.WebshQuickReply.init();
+});

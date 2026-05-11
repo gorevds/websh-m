@@ -135,6 +135,15 @@ win.WebshQuickReply.handleNextChar('c');
 ok(sent.includes(String.fromCharCode(3)), 'Ctrl+c sends 0x03');
 ok(!ctrlBtn.classList.contains('latched'), 'latch clears after use');
 
+// ── Task 28: websh.js wires quick-reply into xterm pipeline ────────
+const jsSrc = fs.readFileSync(path.join(REPO, 'websh.js'), 'utf8');
+ok(jsSrc.includes('websh_sendKey'),
+   'websh.js exposes websh_sendKey');
+ok(jsSrc.includes('WebshQuickReply.init'),
+   'websh.js initialises the quick-reply bar');
+ok(jsSrc.includes('WebshQuickReply.handleNextChar'),
+   'websh.js routes keystrokes through latch check');
+
 console.log(`pwa-auth: ${passed} passed, ${failed} failed`);
 if (failed) {
   console.log('failures:');
