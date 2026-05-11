@@ -5942,6 +5942,129 @@ class TestStateStore(unittest.TestCase):
         self.assertEqual(data["k49"], 49)
 
 
+class TestStateStoreCorruption(unittest.TestCase):
+    """Corrupt state.json must not crash auth requests.
+
+    Pre-fix: bare ``json.load`` propagated JSONDecodeError up to the
+    handler and yielded an HTTP 500 for every auth-requiring request.
+    Fix: catch the decode error, move the bad file aside, return empty.
+    """
+
+    def setUp(self):
+        self.tmpdir = tempfile.mkdtemp()
+        self.path = os.path.join(self.tmpdir, "state.json")
+        # Suppress the intentional "CORRUPT STATE" stderr noise in test
+        # output — the prints are useful in production but only clutter
+        # CI logs here.
+        import io as _io
+
+        self._stderr_patch = unittest.mock.patch("sys.stderr", new_callable=_io.StringIO)
+        self._stderr_patch.start()
+
+    def tearDown(self):
+        self._stderr_patch.stop()
+        import shutil
+
+        shutil.rmtree(self.tmpdir, ignore_errors=True)
+
+    def test_corrupt_json_returns_empty_dict(self):
+        from server_modules import state_store
+
+        with open(self.path, "w") as f:
+            f.write("{ broken")
+        store = state_store.StateStore(self.path)
+        self.assertEqual(store.read(), {})
+
+    def test_corrupt_json_moved_aside(self):
+        from server_modules import state_store
+
+        with open(self.path, "w") as f:
+            f.write("{ broken")
+        store = state_store.StateStore(self.path)
+        store.read()
+        import glob
+
+        aside = glob.glob(self.path + ".corrupt-*")
+        self.assertEqual(len(aside), 1, "exactly one .corrupt-* sibling expected")
+        with open(aside[0]) as f:
+            self.assertEqual(f.read(), "{ broken")
+        # Original path now holds a fresh empty JSON object.
+        with open(self.path) as f:
+            self.assertEqual(json.loads(f.read()), {})
+
+    def test_subsequent_writes_succeed_after_corruption(self):
+        from server_modules import state_store
+
+        with open(self.path, "w") as f:
+            f.write("not json at all")
+        store = state_store.StateStore(self.path)
+        store.read()  # triggers move-aside
+        store.write({"hello": "world"})
+        store2 = state_store.StateStore(self.path)
+        self.assertEqual(store2.read(), {"hello": "world"})
+
+
+class TestStateStoreFilePermissions(unittest.TestCase):
+    """state.json must be 0600 and its parent dir 0700.
+
+    Skipped on platforms without POSIX file modes.
+    """
+
+    def setUp(self):
+        self.tmpdir = tempfile.mkdtemp(prefix="websh-m-perm-")
+        self.subdir = os.path.join(self.tmpdir, "stateroot")
+        self.path = os.path.join(self.subdir, "state.json")
+
+    def tearDown(self):
+        import shutil
+
+        # Loosen perms before rmtree on platforms that complain.
+        try:
+            os.chmod(self.subdir, 0o700)
+        except OSError:
+            pass
+        shutil.rmtree(self.tmpdir, ignore_errors=True)
+
+    @unittest.skipIf(os.name != "posix", "POSIX-only file-mode check")
+    def test_fresh_file_is_0600(self):
+        from server_modules import state_store
+
+        store = state_store.StateStore(self.path)
+        store.write({"k": "v"})
+        mode = os.stat(self.path).st_mode & 0o777
+        self.assertEqual(mode, 0o600, f"file mode {oct(mode)} != 0o600")
+
+    @unittest.skipIf(os.name != "posix", "POSIX-only file-mode check")
+    def test_parent_dir_is_0700(self):
+        from server_modules import state_store
+
+        state_store.StateStore(self.path)
+        mode = os.stat(self.subdir).st_mode & 0o777
+        self.assertEqual(mode, 0o700, f"dir mode {oct(mode)} != 0o700")
+
+    @unittest.skipIf(os.name != "posix", "POSIX-only file-mode check")
+    def test_existing_file_tightened_to_0600(self):
+        from server_modules import state_store
+
+        os.makedirs(self.subdir, mode=0o755, exist_ok=True)
+        with open(self.path, "w") as f:
+            f.write("{}")
+        os.chmod(self.path, 0o664)  # simulate pre-fix release
+        state_store.StateStore(self.path)
+        self.assertEqual(os.stat(self.path).st_mode & 0o777, 0o600)
+        # Parent dir tightened opportunistically.
+        self.assertEqual(os.stat(self.subdir).st_mode & 0o777, 0o700)
+
+    @unittest.skipIf(os.name != "posix", "POSIX-only file-mode check")
+    def test_write_preserves_0600(self):
+        from server_modules import state_store
+
+        store = state_store.StateStore(self.path)
+        os.chmod(self.path, 0o644)  # simulate external tamper
+        store.write({"k": "v"})
+        self.assertEqual(os.stat(self.path).st_mode & 0o777, 0o600)
+
+
 class TestStructLog(unittest.TestCase):
     def test_emits_json_line(self):
         import io
