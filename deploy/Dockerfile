@@ -1,5 +1,9 @@
 FROM python:3-slim
 
+LABEL org.opencontainers.image.title="websh-m" \
+      org.opencontainers.image.description="Mobile-first PWA fork of websh with push notifications" \
+      org.opencontainers.image.source="https://github.com/gorevds/websh-m"
+
 RUN apt-get update && apt-get install -y --no-install-recommends openssh-client \
     && rm -rf /var/lib/apt/lists/*
 

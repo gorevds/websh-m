@@ -43,6 +43,8 @@ API endpoints:
     GET  /api/ping        — health check
 """
 
+__version__ = '0.1.0-dev'
+
 import base64
 import datetime
 import fcntl

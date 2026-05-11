@@ -1,10 +1,10 @@
 [Unit]
-Description=websh — SSH terminal backend
+Description=websh-m — mobile-first SSH terminal backend with push notifications
 After=network.target
 
 [Service]
 Type=simple
-ExecStart=/usr/bin/python3 /opt/websh/server.py
+ExecStart=/usr/bin/python3 /opt/websh-m/server.py
 Restart=on-failure
 RestartSec=5
 
