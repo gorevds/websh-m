@@ -3238,6 +3238,17 @@ def main():
     signal.signal(signal.SIGINT, shutdown)
     signal.signal(signal.SIGTERM, shutdown)
 
+    from server_modules import state_store as _state_store
+    from server_modules import struct_log as _struct_log
+
+    _state_path = os.environ.get(
+        "WEBSH_M_STATE",
+        os.path.join(os.path.expanduser("~"), ".websh-m", "state.json"),
+    )
+    server._state_store = _state_store.StateStore(_state_path)
+    server._log = _struct_log.get_logger("websh-m")
+    server._log.info("boot", version=__version__, state_path=_state_path)
+
     _log("INFO", f"websh-m v{__version__} listening on http://{HOST}:{PORT}")
     if ACCESS_LOG_PATH:
         _log("INFO", f"access log: {ACCESS_LOG_PATH}")
