@@ -53,3 +53,37 @@ header, .header, #toolbar { padding: 6px 8px; font-size: 14px; }
   float: right; background: none; border: none; color: #000;
   font-size: 22px; line-height: 1; padding: 4px 8px;
 }
+
+/* ── Push setup modal ── */
+#push-setup-modal {
+  position: fixed;
+  inset: 8px;
+  background: #111;
+  color: #ddd;
+  padding: 16px;
+  border-radius: 8px;
+  z-index: 1100;
+  overflow-y: auto;
+  box-shadow: 0 4px 24px rgba(0,0,0,0.7);
+}
+#push-setup-modal pre {
+  background: #1f1f1f;
+  padding: 8px;
+  border-radius: 4px;
+  overflow-x: auto;
+  white-space: pre-wrap;
+}
+#push-setup-modal button {
+  background: #2da64f;
+  color: #000;
+  border: none;
+  padding: 8px 14px;
+  border-radius: 4px;
+  margin-top: 8px;
+  margin-right: 8px;
+  cursor: pointer;
+}
+#push-setup-modal h2 { margin-bottom: 12px; }
+#push-setup-modal h3 { margin-top: 14px; margin-bottom: 4px; }
+#push-setup-modal p  { margin-bottom: 10px; line-height: 1.5; }
+#push-setup-modal hr { border-color: #333; margin: 14px 0; }
